@@ -1821,6 +1821,22 @@ export async function dispatchStatelessMcpRpc(
     };
   }
 
+  if (method === "resources/templates/list") {
+    return {
+      status: 200,
+      cacheControl: "public, max-age=300",
+      body: {
+        jsonrpc: "2.0",
+        id: id ?? null,
+        result: {
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          cache: { ttlMs: 300_000, cacheScope: "public" },
+          resourceTemplates: [],
+        },
+      },
+    };
+  }
+
   if (method === "resources/read") {
     const uri = String((params as Record<string, unknown> | undefined)?.uri ?? "");
     if (uri === "specprism://dialects") {
@@ -2003,8 +2019,38 @@ export async function dispatchStatelessMcpRpc(
     };
   }
 
+  if (method === "completion/complete") {
+    return {
+      status: 200,
+      cacheControl: "no-store",
+      body: {
+        jsonrpc: "2.0",
+        id: id ?? null,
+        result: {
+          completion: {
+            values: [],
+            total: 0,
+            hasMore: false,
+          },
+        },
+      },
+    };
+  }
+
+  if (method === "logging/setLevel") {
+    return {
+      status: 200,
+      cacheControl: "no-store",
+      body: {
+        jsonrpc: "2.0",
+        id: id ?? null,
+        result: {},
+      },
+    };
+  }
+
   return {
-    status: 404,
+    status: 200,
     cacheControl: "no-store",
     body: {
       jsonrpc: "2.0",
@@ -2033,6 +2079,38 @@ export async function handleStatelessMcpRequest(
       },
       { status: 400 }
     );
+  }
+
+  if (req.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        Allow: "GET, HEAD, POST, DELETE, OPTIONS",
+        "Cache-Control": "public, max-age=300",
+        "Mcp-Protocol-Version": MCP_PROTOCOL_VERSION,
+      },
+    });
+  }
+
+  if (req.method === "DELETE") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Cache-Control": "no-store",
+        "Mcp-Protocol-Version": MCP_PROTOCOL_VERSION,
+      },
+    });
+  }
+
+  if (req.method === "HEAD") {
+    return new Response(null, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "public, max-age=300",
+        "Mcp-Protocol-Version": MCP_PROTOCOL_VERSION,
+      },
+    });
   }
 
   if (req.method === "GET") {

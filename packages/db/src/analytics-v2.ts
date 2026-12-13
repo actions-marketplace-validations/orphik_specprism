@@ -52,6 +52,7 @@ export interface AdminErrorHotspot {
   errorCode: string;
   path: string;
   field: string | null;
+  tool: string | null;
   statusCode: number | null;
   count: number;
   lastSeenAt: string;
@@ -64,7 +65,9 @@ export interface AdminErrorAndFrictionOverview {
   apiErrors5xx: number;
   clientValidationPreventions: number;
   teamGate402Count: number;
+  externalScannerProbes4xx: number;
   topErrorHotspots: AdminErrorHotspot[];
+  externalProbeHotspots: AdminErrorHotspot[];
 }
 
 export interface AdminV2GrowthSurfaces {
@@ -93,6 +96,21 @@ export function isErrorOrFrictionAnalyticsEvent(
     ev.eventType === "validation_friction" ||
     (ev.statusCode !== null && ev.statusCode >= 400)
   );
+}
+
+export function isUnauthenticatedMcpProbeEvent(
+  ev: typeof analyticsEvents.$inferSelect
+): boolean {
+  if (ev.userId) return false;
+  const meta = (ev.metadata ?? {}) as Record<string, unknown>;
+  if (meta.trafficSource === "unauthenticated_probe" && (ev.statusCode ?? 0) >= 400) {
+    return true;
+  }
+  const isMcpSurface =
+    ev.eventType === "mcp_call" ||
+    ev.path === "/mcp" ||
+    ev.path === "/api/studio/mcp";
+  return isMcpSurface && (ev.statusCode ?? 0) >= 400;
 }
 
 export async function computePlatformV2Analytics(params: {
@@ -210,31 +228,21 @@ export async function computePlatformV2Analytics(params: {
     totalTrackedByokUsd: Math.round(totalTrackedByokUsd * 10_000) / 10_000,
   };
 
-  // 2. Windowed Errors, Validation Friction & 402 Upgrade Intent
+  // 2. Windowed Errors, Validation Friction, 402 Upgrade Intent & External MCP Probe Isolation
   const windowEvents = eventRows.filter((e) => e.createdAt >= cutoff);
   let apiErrors4xx = 0;
   let apiErrors5xx = 0;
   let clientValidationPreventions = 0;
   let teamGate402Count = 0;
+  let externalScannerProbes4xx = 0;
 
-  const hotspotMap = new Map<
-    string,
-    {
-      key: string;
-      eventType: string;
-      errorCode: string;
-      path: string;
-      field: string | null;
-      statusCode: number | null;
-      count: number;
-      lastSeenAt: string;
-      sampleMessage: string | null;
-    }
-  >();
+  const hotspotMap = new Map<string, AdminErrorHotspot>();
+  const probeHotspotMap = new Map<string, AdminErrorHotspot>();
 
   for (const ev of windowEvents) {
     if (!isErrorOrFrictionAnalyticsEvent(ev)) continue;
 
+    const isBotProbe = isUnauthenticatedMcpProbeEvent(ev);
     const meta = (ev.metadata ?? {}) as Record<string, unknown>;
     const rawCode =
       typeof meta.code === "string"
@@ -246,6 +254,8 @@ export async function computePlatformV2Analytics(params: {
             : ev.eventType.toUpperCase();
     const field =
       typeof meta.field === "string" && meta.field.trim() ? meta.field.trim() : null;
+    const tool =
+      typeof meta.tool === "string" && meta.tool.trim() ? meta.tool.trim() : null;
     const cleanPath = ev.path ?? "/unknown";
     const sampleMsg =
       typeof meta.message === "string" && meta.message.trim()
@@ -254,7 +264,39 @@ export async function computePlatformV2Analytics(params: {
             typeof meta.actualLength === "number" &&
             typeof meta.maxLength === "number"
           ? `Pre-submit field '${field ?? "input"}' exceeded ${meta.maxLength} chars (${meta.actualLength} entered)`
-          : null;
+          : isBotProbe && tool
+            ? `Unauthenticated external scanner/bot probe on MCP tool '${tool}'`
+            : tool
+              ? `MCP tool '${tool}' returned HTTP ${ev.statusCode ?? "error"}`
+              : null;
+
+    if (isBotProbe) {
+      externalScannerProbes4xx += 1;
+      const probeKey = `${ev.eventType}|${rawCode}|${cleanPath}|${tool ?? ""}`;
+      const iso = ev.createdAt.toISOString();
+      const existingProbe = probeHotspotMap.get(probeKey);
+      if (!existingProbe) {
+        probeHotspotMap.set(probeKey, {
+          key: probeKey,
+          eventType: ev.eventType,
+          errorCode: rawCode,
+          path: cleanPath,
+          field,
+          tool,
+          statusCode: ev.statusCode,
+          count: 1,
+          lastSeenAt: iso,
+          sampleMessage: sampleMsg,
+        });
+      } else {
+        existingProbe.count += 1;
+        if (iso > existingProbe.lastSeenAt) {
+          existingProbe.lastSeenAt = iso;
+          if (sampleMsg) existingProbe.sampleMessage = sampleMsg;
+        }
+      }
+      continue;
+    }
 
     if (ev.eventType === "validation_friction") {
       clientValidationPreventions += 1;
@@ -268,7 +310,7 @@ export async function computePlatformV2Analytics(params: {
       teamGate402Count += 1;
     }
 
-    const key = `${ev.eventType}|${rawCode}|${cleanPath}|${field ?? ""}`;
+    const key = `${ev.eventType}|${rawCode}|${cleanPath}|${field ?? ""}|${tool ?? ""}`;
     const iso = ev.createdAt.toISOString();
     const existing = hotspotMap.get(key);
     if (!existing) {
@@ -278,6 +320,7 @@ export async function computePlatformV2Analytics(params: {
         errorCode: rawCode,
         path: cleanPath,
         field,
+        tool,
         statusCode: ev.statusCode,
         count: 1,
         lastSeenAt: iso,
@@ -296,13 +339,19 @@ export async function computePlatformV2Analytics(params: {
     .sort((a, b) => b.count - a.count || b.lastSeenAt.localeCompare(a.lastSeenAt))
     .slice(0, 15);
 
+  const externalProbeHotspots = [...probeHotspotMap.values()]
+    .sort((a, b) => b.count - a.count || b.lastSeenAt.localeCompare(a.lastSeenAt))
+    .slice(0, 15);
+
   const errorAndFriction: AdminErrorAndFrictionOverview = {
     totalErrorsInWindow: apiErrors4xx + apiErrors5xx + clientValidationPreventions,
     apiErrors4xx,
     apiErrors5xx,
     clientValidationPreventions,
     teamGate402Count,
+    externalScannerProbes4xx,
     topErrorHotspots,
+    externalProbeHotspots,
   };
 
   // 3. Plans, Active Team Subscriptions, Extra Seats & Supporter Revenue

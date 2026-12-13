@@ -6,6 +6,7 @@ import {
   type AdminV2GrowthSurfaces,
   computePlatformV2Analytics,
   isErrorOrFrictionAnalyticsEvent,
+  isUnauthenticatedMcpProbeEvent,
 } from "./analytics-v2.js";
 import type { AnySpecPrismDrizzleDb } from "./bootstrap.js";
 import {
@@ -626,7 +627,7 @@ export async function computePlatformAnalyticsSnapshot(
     } else if (ev.eventType === "mcp_call") {
       bucket.mcpCalls += 1;
     }
-    if (isErrorOrFrictionAnalyticsEvent(ev)) {
+    if (isErrorOrFrictionAnalyticsEvent(ev) && !isUnauthenticatedMcpProbeEvent(ev)) {
       bucket.errors += 1;
     }
   }
@@ -733,21 +734,25 @@ export async function computePlatformAnalyticsSnapshot(
 
   const recentEvents = eventRows.slice(0, 50).map((e) => {
     const meta = (e.metadata ?? {}) as Record<string, unknown>;
+    const isBotProbe = isUnauthenticatedMcpProbeEvent(e);
     const fieldTag =
       typeof meta.field === "string" && meta.field.trim() ? ` (${meta.field.trim()})` : "";
     const msgTag =
       typeof meta.message === "string" && meta.message.trim()
         ? ` — ${meta.message.trim().slice(0, 90)}`
         : "";
+    const codeTag =
+      typeof meta.code === "string" && meta.code.trim() ? ` · ${meta.code.trim()}` : "";
+    const probeTag = isBotProbe ? " [bot-probe]" : "";
     const detail =
       e.eventType === "validation_friction"
         ? `limit:${String(meta.field ?? "input")} (${String(meta.actualLength ?? "?")} > ${String(meta.maxLength ?? "?")})`
         : typeof meta.tool === "string"
-          ? `tool:${meta.tool}`
+          ? `tool:${meta.tool}${codeTag}${msgTag}${probeTag}`
           : typeof meta.target === "string"
             ? `copied:${meta.target}`
             : typeof meta.code === "string"
-              ? `${meta.code}${fieldTag}${msgTag}`
+              ? `${meta.code}${fieldTag}${msgTag}${probeTag}`
               : typeof meta.runnerFormat === "string"
                 ? `format:${meta.runnerFormat}`
                 : typeof meta.message === "string"
