@@ -526,4 +526,20 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
     CREATE INDEX IF NOT EXISTS "idx_spec_projects_slug"
     ON "spec_projects" ("slug");
   `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "architecture_map" jsonb;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "monthly_budget_cap_usd" numeric(10, 2);
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "cost_ledger" jsonb;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "github_issue_number" integer;
+  `);
 }

@@ -2,6 +2,7 @@ import {
   boolean,
   integer,
   jsonb,
+  numeric,
   pgTable,
   text,
   timestamp,
@@ -82,6 +83,15 @@ export interface StudioCardRealityDrift {
   detectedAt: string;
 }
 
+export interface StudioCardCostLedger {
+  promptTokens: number;
+  completionTokens: number;
+  estimatedCostUsd: number;
+  runsCount: number;
+  lastModelId: string;
+  updatedAt: string;
+}
+
 export const studioWorkspaces = pgTable("studio_workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
   slug: text("slug").notNull().unique(),
@@ -105,6 +115,8 @@ export const studioWorkspaces = pgTable("studio_workspaces", {
   encryptedWebhookSecret: text("encrypted_webhook_secret"),
   publicShareToken: text("public_share_token").unique(),
   notificationWebhookUrl: text("notification_webhook_url"),
+  architectureMap: jsonb("architecture_map").$type<Record<string, unknown> | null>(),
+  monthlyBudgetCapUsd: numeric("monthly_budget_cap_usd", { precision: 10, scale: 2 }),
   lastSyncedMainSha: text("last_synced_main_sha"),
   ownerId: text("owner_id")
     .notNull()
@@ -195,6 +207,8 @@ export const studioCards = pgTable(
     uatProof: jsonb("uat_proof").$type<StudioCardUatProof | null>(),
     agentState: jsonb("agent_state").$type<StudioCardAgentState | null>(),
     realityDrift: jsonb("reality_drift").$type<StudioCardRealityDrift | null>(),
+    costLedger: jsonb("cost_ledger").$type<StudioCardCostLedger | null>(),
+    githubIssueNumber: integer("github_issue_number"),
     queuedForIde: boolean("queued_for_ide").notNull().default(false),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
