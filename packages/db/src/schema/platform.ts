@@ -142,5 +142,6 @@ export const userFeedback = pgTable("user_feedback", {
   senderEmail: text("sender_email"),
   pagePath: text("page_path"),
   emailDelivered: boolean("email_delivered").notNull().default(false),
+  triageStatus: text("triage_status").notNull().default("open"), // "open" | "reviewed" | "shipped"
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
