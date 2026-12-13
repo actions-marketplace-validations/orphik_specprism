@@ -6,6 +6,7 @@ export const FEEDBACK_MAX_PER_HOUR = 5;
 export const FEEDBACK_WINDOW_MS = 60 * 60 * 1_000;
 
 export type FeedbackCategory = "suggestion" | "bug" | "praise";
+export type FeedbackTriageStatus = "open" | "reviewed" | "shipped";
 
 export interface SubmitUserFeedbackInput {
   userId?: string | null;
@@ -78,4 +79,19 @@ export async function markFeedbackEmailDelivered(
     .update(userFeedback)
     .set({ emailDelivered: true })
     .where(eq(userFeedback.id, feedbackId));
+}
+
+export async function updateFeedbackTriageStatus(
+  db: AnySpecPrismDrizzleDb,
+  params: {
+    feedbackId: string;
+    triageStatus: FeedbackTriageStatus;
+  }
+): Promise<typeof userFeedback.$inferSelect | null> {
+  const [updated] = await db
+    .update(userFeedback)
+    .set({ triageStatus: params.triageStatus })
+    .where(eq(userFeedback.id, params.feedbackId))
+    .returning();
+  return updated ?? null;
 }

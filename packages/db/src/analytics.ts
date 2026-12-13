@@ -1,4 +1,12 @@
 import { and, desc, eq } from "drizzle-orm";
+import {
+  type AdminErrorAndFrictionOverview,
+  type AdminPlansAndRevenueOverview,
+  type AdminStudioBoardsOverview,
+  type AdminV2GrowthSurfaces,
+  computePlatformV2Analytics,
+  isErrorOrFrictionAnalyticsEvent,
+} from "./analytics-v2.js";
 import type { AnySpecPrismDrizzleDb } from "./bootstrap.js";
 import {
   accounts,
@@ -21,6 +29,11 @@ export type AnalyticsEventType =
   | "pageview"
   | "stage_run"
   | "stage_error"
+  | "studio_error"
+  | "api_error"
+  | "validation_friction"
+  | "audit_scan"
+  | "board_created"
   | "sandbox_claimed"
   | "feedback_submitted"
   | "export_zip"
@@ -254,7 +267,12 @@ export interface PlatformAnalyticsSnapshot {
     senderEmail: string | null;
     pagePath: string | null;
     emailDelivered: boolean;
+    triageStatus: string;
   }>;
+  studioBoards: AdminStudioBoardsOverview;
+  plansAndRevenue: AdminPlansAndRevenueOverview;
+  errorAndFriction: AdminErrorAndFrictionOverview;
+  v2GrowthSurfaces: AdminV2GrowthSurfaces;
 }
 
 const STAGE_RANK: Record<string, number> = {
@@ -605,10 +623,11 @@ export async function computePlatformAnalyticsSnapshot(
       if (ev.visitorHash) bucket.visitors.add(ev.visitorHash);
     } else if (ev.eventType === "stage_run") {
       bucket.stageRuns += 1;
-    } else if (ev.eventType === "stage_error") {
-      bucket.errors += 1;
     } else if (ev.eventType === "mcp_call") {
       bucket.mcpCalls += 1;
+    }
+    if (isErrorOrFrictionAnalyticsEvent(ev)) {
+      bucket.errors += 1;
     }
   }
   const dailySeries = [...dailyMap.values()].map((b) => ({
@@ -627,8 +646,38 @@ export async function computePlatformAnalyticsSnapshot(
     if (m.syncedAt.getTime() > latestSyncMs) latestSyncMs = m.syncedAt.getTime();
   }
 
+  const v2Analytics = await computePlatformV2Analytics({
+    db,
+    cutoff,
+    userRows,
+    donationRows,
+    eventRows,
+  });
+
   // Deterministic Continuous-Improvement Signals
   const improvementSignals: ImprovementSignal[] = [];
+
+  if (v2Analytics.errorAndFriction.topErrorHotspots.length > 0) {
+    const topErr = v2Analytics.errorAndFriction.topErrorHotspots[0]!;
+    improvementSignals.push({
+      severity: (topErr.statusCode ?? 400) >= 500 || topErr.count >= 3 ? "high" : "opportunity",
+      title: `Top User Error / Validation Friction: ${topErr.errorCode}${topErr.field ? ` (${topErr.field})` : ""}`,
+      metric: `${topErr.count} hit(s) on ${topErr.path}`,
+      recommendation:
+        topErr.sampleMessage ||
+        "Inspect the Error & Friction Leaderboard below to widen tight schema caps or clarify inline field helper copy.",
+    });
+  }
+
+  if (v2Analytics.plansAndRevenue.teamUpgradeGateHits402 > 0) {
+    improvementSignals.push({
+      severity: "opportunity",
+      title: "Team Plan ($29/mo) Upgrade Intent Detected",
+      metric: `${v2Analytics.plansAndRevenue.teamUpgradeGateHits402} Team feature gate hit(s)`,
+      recommendation:
+        "Free Solo builders attempted Team-gated features (Builder invites, Shared Team Vault, Reviewer Sign-Off, or Webhooks). Follow up with hands-on startup onboarding.",
+    });
+  }
 
   if (biggestDropOff && biggestDropOff.dropPct >= 30) {
     improvementSignals.push({
@@ -682,18 +731,28 @@ export async function computePlatformAnalyticsSnapshot(
     });
   }
 
-  const recentEvents = eventRows.slice(0, 25).map((e) => {
+  const recentEvents = eventRows.slice(0, 50).map((e) => {
     const meta = (e.metadata ?? {}) as Record<string, unknown>;
+    const fieldTag =
+      typeof meta.field === "string" && meta.field.trim() ? ` (${meta.field.trim()})` : "";
+    const msgTag =
+      typeof meta.message === "string" && meta.message.trim()
+        ? ` — ${meta.message.trim().slice(0, 90)}`
+        : "";
     const detail =
-      typeof meta.tool === "string"
-        ? `tool:${meta.tool}`
-        : typeof meta.target === "string"
-          ? `copied:${meta.target}`
-          : typeof meta.code === "string"
-            ? `code:${meta.code}`
-            : typeof meta.runnerFormat === "string"
-              ? `format:${meta.runnerFormat}`
-              : null;
+      e.eventType === "validation_friction"
+        ? `limit:${String(meta.field ?? "input")} (${String(meta.actualLength ?? "?")} > ${String(meta.maxLength ?? "?")})`
+        : typeof meta.tool === "string"
+          ? `tool:${meta.tool}`
+          : typeof meta.target === "string"
+            ? `copied:${meta.target}`
+            : typeof meta.code === "string"
+              ? `${meta.code}${fieldTag}${msgTag}`
+              : typeof meta.runnerFormat === "string"
+                ? `format:${meta.runnerFormat}`
+                : typeof meta.message === "string"
+                  ? meta.message.slice(0, 100)
+                  : null;
     return {
       id: e.id,
       createdAt: e.createdAt.toISOString(),
@@ -766,6 +825,8 @@ export async function computePlatformAnalyticsSnapshot(
       senderEmail: f.senderEmail,
       pagePath: f.pagePath,
       emailDelivered: f.emailDelivered,
+      triageStatus: f.triageStatus ?? "open",
     })),
+    ...v2Analytics,
   };
 }

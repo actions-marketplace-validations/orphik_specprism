@@ -262,8 +262,14 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "sender_email" text,
       "page_path" text,
       "email_delivered" boolean NOT NULL DEFAULT false,
+      "triage_status" text NOT NULL DEFAULT 'open',
       "created_at" timestamptz NOT NULL DEFAULT now()
     );
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "user_feedback"
+    ADD COLUMN IF NOT EXISTS "triage_status" text NOT NULL DEFAULT 'open';
   `);
 
   await db.execute(sql`
