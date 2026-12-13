@@ -22,8 +22,12 @@ export async function createSpecPrismDb(
   const url = (rawDatabaseUrl ?? process.env.DATABASE_URL ?? "pglite://./.specprism/pgdata").trim();
 
   if (url.startsWith("postgres://") || url.startsWith("postgresql://")) {
+    const poolMax = Math.min(
+      80,
+      Math.max(5, Math.floor(Number(process.env.DATABASE_POOL_MAX ?? 20) || 20))
+    );
     const client = postgres(url, {
-      max: 10,
+      max: poolMax,
       idle_timeout: 20,
       connect_timeout: 10,
     });

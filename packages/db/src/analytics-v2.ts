@@ -83,8 +83,8 @@ export interface AdminV2GrowthSurfaces {
   teamPlanViews: number;
 }
 
-const TEAM_BASE_PLAN_CENTS = 2_900; // $29/mo up to 5 Builders
-const TEAM_EXTRA_SEAT_CENTS = 700; // +$7/mo per extra Builder seat
+const TEAM_BASE_PLAN_CENTS = 19_900; // $199/mo flat Business Scale up to 100 Builders
+const TEAM_EXTRA_SEAT_CENTS = 0; // Flat-rate scale tier (zero per-seat overage fees)
 
 export function isErrorOrFrictionAnalyticsEvent(
   ev: typeof analyticsEvents.$inferSelect
