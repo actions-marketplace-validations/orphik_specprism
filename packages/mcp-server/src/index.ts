@@ -1686,12 +1686,12 @@ export async function dispatchStatelessMcpRpc(
         totalTests: z.number().int().min(1).optional(),
         touchedPaths: z.array(z.string().max(260)).max(100).optional(),
         prUrl: z.string().max(300).optional(),
-        summary: z.string().max(1500).optional(),
+        summary: z.string().max(8000).optional(),
         agentHarness: z.string().max(80).optional(),
         agentModelId: z.string().max(120).optional(),
         signalKind: z.enum(["bug", "security", "feedback", "metric"]).optional(),
         signalSeverity: z.enum(["low", "medium", "high"]).optional(),
-        title: z.string().max(200).optional(),
+        title: z.string().max(320).optional(),
         featureCode: z.string().max(32).optional(),
         sourceRef: z.string().max(300).optional(),
       });
@@ -1707,7 +1707,7 @@ export async function dispatchStatelessMcpRpc(
             error: {
               code: -32602,
               message: `Invalid specprism_board arguments: ${parsedBoard.error.issues
-                .map((i) => i.message)
+                .map((i) => (i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message))
                 .join("; ")}`,
             },
           },
