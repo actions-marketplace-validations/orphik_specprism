@@ -354,10 +354,15 @@ export async function computePlatformV2Analytics(params: {
     externalProbeHotspots,
   };
 
-  // 3. Plans, Active Team Subscriptions, Extra Seats & Supporter Revenue
+  // 3. Plans, Active Paid Business Scale Subscriptions & Supporter Revenue
+  // Complimentary founder/partner accounts (`teamSubscriptionStatus === "complimentary"`)
+  // count toward Business Scale users (`teamPlanUsers`) without inflating paid Stripe MRR.
   const activeTeamUsers = userRows.filter((u) => u.teamSubscriptionStatus === "active");
   const teamPlanUsers = userRows.filter(
-    (u) => u.planTier === "team" || u.teamSubscriptionStatus === "active"
+    (u) =>
+      u.planTier === "team" ||
+      u.teamSubscriptionStatus === "active" ||
+      u.teamSubscriptionStatus === "complimentary"
   ).length;
   const freeSoloUsers = Math.max(0, userRows.length - teamPlanUsers);
   const extraBuilderSeatsTotal = activeTeamUsers.reduce(
