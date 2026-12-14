@@ -1,7 +1,7 @@
 {
   "name": "@specprism/core",
-  "version": "1.9.0",
-  "description": "SpecPrism Core — Socratic scope triage, vertical story slicing, EARS acceptance criteria, 6-family dialect compiler, and REQ-to-TC traceability engine.",
+  "version": "2.0.0",
+  "description": "SpecPrism Core — Socratic scope triage, vertical story slicing, EARS acceptance criteria, 9-family dialect compiler, and REQ-to-TC traceability engine.",
   "license": "MIT",
   "homepage": "https://spec-prism.app",
   "repository": {

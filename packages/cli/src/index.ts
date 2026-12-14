@@ -209,7 +209,10 @@ export function runCli(argv: string[]): number {
   }
 
   if (cmd === "mcp") {
-    const localSpecPath = resolve(process.cwd(), ".specprism/spec.json");
+    const localSpecPath =
+      [".specprism/spec.json", "specprism/spec.json"]
+        .map((c) => resolve(process.cwd(), c))
+        .find((p) => existsSync(p)) ?? resolve(process.cwd(), ".specprism/spec.json");
     void runStdioMcpServer({
       async listUserSpecs() {
         if (!existsSync(localSpecPath)) return [];
@@ -543,7 +546,8 @@ export function runCli(argv: string[]): number {
       else if (tok === "--out" && argv[i + 1]) outRel = argv[++i]!;
       else if (tok === "--strict-scope") strictScope = true;
       else if (!tok.startsWith("--")) {
-        if (!specRel) specRel = tok;
+        if ((tok.endsWith(".diff") || tok.endsWith(".patch")) && !diffRel) diffRel = tok;
+        else if (!specRel) specRel = tok;
         else if (!diffRel) diffRel = tok;
       }
     }
@@ -552,9 +556,9 @@ export function runCli(argv: string[]): number {
     const resolvedSpecPath = specRel
       ? resolve(process.cwd(), specRel)
       : defaultSpecCandidates.map((c) => resolve(process.cwd(), c)).find((p) => existsSync(p)) ??
-        resolve(process.cwd(), ".specprism/spec.json");
+        null;
 
-    if (!existsSync(resolvedSpecPath)) {
+    if (specRel && (!resolvedSpecPath || !existsSync(resolvedSpecPath))) {
       console.error(`[specprism:audit-diff] Spec file not found: ${resolvedSpecPath}`);
       return 1;
     }
@@ -585,9 +589,12 @@ export function runCli(argv: string[]): number {
     }
 
     try {
-      const spec = SpecIterationDocumentSchema.parse(
-        JSON.parse(readFileSync(resolvedSpecPath, "utf8").replace(/^\uFEFF/, ""))
-      );
+      const spec =
+        resolvedSpecPath && existsSync(resolvedSpecPath)
+          ? SpecIterationDocumentSchema.parse(
+              JSON.parse(readFileSync(resolvedSpecPath, "utf8").replace(/^\uFEFF/, ""))
+            )
+          : undefined;
       const baseSpec =
         baseRel && existsSync(resolve(process.cwd(), baseRel))
           ? SpecIterationDocumentSchema.parse(
@@ -601,7 +608,8 @@ export function runCli(argv: string[]): number {
         spec,
         gitDiff: rawDiff,
         baseSpec,
-        strictScope,
+        strictScope: Boolean(spec) && strictScope,
+        verifyEntryTouch: Boolean(spec),
       });
       const md = formatDiffAuditMarkdown(report);
 
@@ -1163,7 +1171,10 @@ export async function runCliAsync(argv: string[]): Promise<number> {
   const [cmd] = argv;
 
   if (cmd === "mcp") {
-    const localSpecPath = resolve(process.cwd(), ".specprism/spec.json");
+    const localSpecPath =
+      [".specprism/spec.json", "specprism/spec.json"]
+        .map((c) => resolve(process.cwd(), c))
+        .find((p) => existsSync(p)) ?? resolve(process.cwd(), ".specprism/spec.json");
     await runStdioMcpServer({
       async listUserSpecs() {
         if (!existsSync(localSpecPath)) return [];

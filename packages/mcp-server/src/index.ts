@@ -83,19 +83,24 @@ export interface SpecPrismBoardActionInput {
     | "get_overview"
     | "list_cards"
     | "claim_card"
+    | "release_card"
     | "get_contract"
     | "report_progress"
     | "reconcile_delta"
     | "submit_uat"
     | "propose_signal"
-    | "create_fast_track";
+    | "convert_signal"
+    | "create_fast_track"
+    | "refresh_architecture_map";
   workspaceSlug: string;
   status?: "scoping" | "locked" | "in_progress" | "review_uat" | "shipped";
+  targetStatus?: "scoping" | "locked" | "in_progress";
   queuedOnly?: boolean;
   cardCode?: string;
   cardKind?: "bug" | "refactor" | "security";
   startReady?: boolean;
   forceAllowOverlap?: boolean;
+  overridePrerequisites?: boolean;
   requestedModelId?: string;
   progressPhase?:
     | "reading_contract"
@@ -109,15 +114,20 @@ export interface SpecPrismBoardActionInput {
   passedTests?: number;
   totalTests?: number;
   touchedPaths?: string[];
+  testFilePath?: string;
   prUrl?: string;
   summary?: string;
   agentHarness?: string;
   agentModelId?: string;
+  signalId?: string;
   signalKind?: "bug" | "security" | "feedback" | "metric";
   signalSeverity?: "low" | "medium" | "high";
   title?: string;
   featureCode?: string;
   sourceRef?: string;
+  sourceFiles?: Array<{ path: string; content?: string; loc?: number }>;
+  envExampleRaw?: string;
+  packageJsonRaw?: string;
 }
 
 export interface StatelessMcpServerOptions {
@@ -812,15 +822,18 @@ export async function dispatchStatelessMcpRpc(
                       "get_overview",
                       "list_cards",
                       "claim_card",
+                      "release_card",
                       "get_contract",
                       "report_progress",
                       "reconcile_delta",
                       "submit_uat",
                       "propose_signal",
+                      "convert_signal",
                       "create_fast_track",
+                      "refresh_architecture_map",
                     ],
                     description:
-                      "Board operation: get_overview, list_cards, claim_card, get_contract, report_progress, reconcile_delta, submit_uat, propose_signal, or create_fast_track.",
+                      "Board operation: get_overview, list_cards, claim_card, release_card, get_contract, report_progress, reconcile_delta, submit_uat, propose_signal, convert_signal, create_fast_track, or refresh_architecture_map.",
                   },
                   workspaceSlug: {
                     type: "string",
@@ -830,6 +843,12 @@ export async function dispatchStatelessMcpRpc(
                     type: "string",
                     enum: ["scoping", "locked", "in_progress", "review_uat", "shipped"],
                     description: "Optional column filter when action is list_cards.",
+                  },
+                  targetStatus: {
+                    type: "string",
+                    enum: ["scoping", "locked", "in_progress"],
+                    description:
+                      "Optional destination lane when action is release_card (defaults to 'locked' / Ready to Build to free file locks).",
                   },
                   queuedOnly: {
                     type: "boolean",
@@ -845,6 +864,11 @@ export async function dispatchStatelessMcpRpc(
                     type: "boolean",
                     description:
                       "When true during claim_card, acknowledges shared allowedPaths overlap (exclusive lockedPaths still block).",
+                  },
+                  overridePrerequisites: {
+                    type: "boolean",
+                    description:
+                      "When true during claim_card, explicitly overrides unshipped dependsOnCodes prerequisite warnings.",
                   },
                   requestedModelId: {
                     type: "string",
@@ -941,6 +965,36 @@ export async function dispatchStatelessMcpRpc(
                   sourceRef: {
                     type: "string",
                     description: "Optional issue URL, commit SHA, or card reference for propose_signal.",
+                  },
+                  signalId: {
+                    type: "string",
+                    description: "Target signal UUID when action is convert_signal.",
+                  },
+                  testFilePath: {
+                    type: "string",
+                    description: "Optional test file path when action is create_fast_track.",
+                  },
+                  sourceFiles: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        path: { type: "string" },
+                        content: { type: "string" },
+                        loc: { type: "integer", minimum: 1 },
+                      },
+                      required: ["path"],
+                    },
+                    description:
+                      "Optional repository source file inventory ({ path, content?, loc? }) when action is refresh_architecture_map.",
+                  },
+                  envExampleRaw: {
+                    type: "string",
+                    description: "Optional .env.example text when action is refresh_architecture_map.",
+                  },
+                  packageJsonRaw: {
+                    type: "string",
+                    description: "Optional package.json text when action is refresh_architecture_map.",
                   },
                 },
               },
@@ -1383,12 +1437,7 @@ export async function dispatchStatelessMcpRpc(
     }
 
     if (toolName === "specprism_audit_diff") {
-      let rawSpec: unknown = toolArgs.spec;
-      if (!rawSpec && typeof toolArgs.projectId === "string" && options.loadSpecById) {
-        rawSpec = await options.loadSpecById(toolArgs.projectId);
-      }
-      const parsedSpec = SpecIterationDocumentSchema.safeParse(rawSpec);
-      if (!parsedSpec.success || typeof toolArgs.gitDiff !== "string") {
+      if (typeof toolArgs.gitDiff !== "string" || !toolArgs.gitDiff.trim()) {
         return {
           status: 400,
           cacheControl: "no-store",
@@ -1397,11 +1446,36 @@ export async function dispatchStatelessMcpRpc(
             id: id ?? null,
             error: {
               code: -32602,
-              message:
-                "Provide a valid SpecIterationDocument ('spec' or 'projectId') and string 'gitDiff'.",
+              message: "Provide a non-empty string 'gitDiff' to audit.",
             },
           },
         };
+      }
+
+      let rawSpec: unknown = toolArgs.spec;
+      if (!rawSpec && typeof toolArgs.projectId === "string" && options.loadSpecById) {
+        rawSpec = await options.loadSpecById(toolArgs.projectId);
+      }
+
+      let validatedSpec: SpecIterationDocument | undefined;
+      if (rawSpec !== undefined && rawSpec !== null) {
+        const parsedSpec = SpecIterationDocumentSchema.safeParse(rawSpec);
+        if (!parsedSpec.success) {
+          return {
+            status: 400,
+            cacheControl: "no-store",
+            body: {
+              jsonrpc: "2.0",
+              id: id ?? null,
+              error: {
+                code: -32602,
+                message:
+                  "Provided 'spec' (or resolved 'projectId') is not a valid SpecIterationDocument.",
+              },
+            },
+          };
+        }
+        validatedSpec = parsedSpec.data;
       }
 
       const baseParsed = toolArgs.baseSpec
@@ -1409,11 +1483,11 @@ export async function dispatchStatelessMcpRpc(
         : null;
 
       const audit = auditGitDiffAgainstSpec({
-        spec: parsedSpec.data,
+        spec: validatedSpec,
         gitDiff: toolArgs.gitDiff,
         baseSpec: baseParsed?.success ? baseParsed.data : undefined,
-        strictScope: toolArgs.strictScope === true,
-        verifyEntryTouch: toolArgs.verifyEntryTouch !== false,
+        strictScope: Boolean(validatedSpec) && toolArgs.strictScope === true,
+        verifyEntryTouch: Boolean(validatedSpec) && toolArgs.verifyEntryTouch !== false,
       });
       const markdown = formatDiffAuditMarkdown(audit);
 
@@ -1653,22 +1727,27 @@ export async function dispatchStatelessMcpRpc(
           "get_overview",
           "list_cards",
           "claim_card",
+          "release_card",
           "get_contract",
           "report_progress",
           "reconcile_delta",
           "submit_uat",
           "propose_signal",
+          "convert_signal",
           "create_fast_track",
+          "refresh_architecture_map",
         ]),
         workspaceSlug: z.string().min(2).max(64),
         status: z
           .enum(["scoping", "locked", "in_progress", "review_uat", "shipped"])
           .optional(),
+        targetStatus: z.enum(["scoping", "locked", "in_progress"]).optional(),
         queuedOnly: z.boolean().optional(),
         cardCode: z.string().min(2).max(24).optional(),
         cardKind: z.enum(["bug", "refactor", "security"]).optional(),
         startReady: z.boolean().optional(),
         forceAllowOverlap: z.boolean().optional(),
+        overridePrerequisites: z.boolean().optional(),
         requestedModelId: z.string().max(120).optional(),
         progressPhase: z
           .enum([
@@ -1685,15 +1764,29 @@ export async function dispatchStatelessMcpRpc(
         passedTests: z.number().int().min(0).optional(),
         totalTests: z.number().int().min(1).optional(),
         touchedPaths: z.array(z.string().max(260)).max(100).optional(),
+        testFilePath: z.string().max(260).optional(),
         prUrl: z.string().max(300).optional(),
         summary: z.string().max(8000).optional(),
         agentHarness: z.string().max(80).optional(),
         agentModelId: z.string().max(120).optional(),
+        signalId: z.string().max(80).optional(),
         signalKind: z.enum(["bug", "security", "feedback", "metric"]).optional(),
         signalSeverity: z.enum(["low", "medium", "high"]).optional(),
         title: z.string().max(320).optional(),
         featureCode: z.string().max(32).optional(),
         sourceRef: z.string().max(300).optional(),
+        sourceFiles: z
+          .array(
+            z.object({
+              path: z.string().min(1).max(260),
+              content: z.string().max(400_000).optional(),
+              loc: z.number().int().min(1).max(200_000).optional(),
+            })
+          )
+          .max(60)
+          .optional(),
+        envExampleRaw: z.string().max(100_000).optional(),
+        packageJsonRaw: z.string().max(200_000).optional(),
       });
 
       const parsedBoard = BoardArgsSchema.safeParse(toolArgs);
@@ -1816,6 +1909,22 @@ export async function dispatchStatelessMcpRpc(
               },
             ]),
           ],
+        },
+      },
+    };
+  }
+
+  if (method === "resources/templates/list") {
+    return {
+      status: 200,
+      cacheControl: "public, max-age=300",
+      body: {
+        jsonrpc: "2.0",
+        id: id ?? null,
+        result: {
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          cache: { ttlMs: 300_000, cacheScope: "public" },
+          resourceTemplates: [],
         },
       },
     };
@@ -2003,8 +2112,38 @@ export async function dispatchStatelessMcpRpc(
     };
   }
 
+  if (method === "completion/complete") {
+    return {
+      status: 200,
+      cacheControl: "no-store",
+      body: {
+        jsonrpc: "2.0",
+        id: id ?? null,
+        result: {
+          completion: {
+            values: [],
+            total: 0,
+            hasMore: false,
+          },
+        },
+      },
+    };
+  }
+
+  if (method === "logging/setLevel") {
+    return {
+      status: 200,
+      cacheControl: "no-store",
+      body: {
+        jsonrpc: "2.0",
+        id: id ?? null,
+        result: {},
+      },
+    };
+  }
+
   return {
-    status: 404,
+    status: 200,
     cacheControl: "no-store",
     body: {
       jsonrpc: "2.0",
@@ -2033,6 +2172,38 @@ export async function handleStatelessMcpRequest(
       },
       { status: 400 }
     );
+  }
+
+  if (req.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        Allow: "GET, HEAD, POST, DELETE, OPTIONS",
+        "Cache-Control": "public, max-age=300",
+        "Mcp-Protocol-Version": MCP_PROTOCOL_VERSION,
+      },
+    });
+  }
+
+  if (req.method === "DELETE") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Cache-Control": "no-store",
+        "Mcp-Protocol-Version": MCP_PROTOCOL_VERSION,
+      },
+    });
+  }
+
+  if (req.method === "HEAD") {
+    return new Response(null, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "public, max-age=300",
+        "Mcp-Protocol-Version": MCP_PROTOCOL_VERSION,
+      },
+    });
   }
 
   if (req.method === "GET") {
