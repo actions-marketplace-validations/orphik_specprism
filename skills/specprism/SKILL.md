@@ -1,15 +1,15 @@
 ---
 name: specprism
-description: "Pre-code Socratic specification & QA co-architect that eliminates vibe-coding drift. Activate when asked to plan a feature, write a PRD/spec, refine ambiguous requirements, generate EARS/Given-When-Then acceptance criteria, or create traceable REQ-to-TC test plans. Scans brownfield/greenfield repos read-only, deals 3-4 Socratic Decision Cards, parks tangents to PARKING-LOT.md, gates specs through a deterministic validator, and compiles SPEC.md, TRACEABILITY.md, and Gherkin/test skeletons."
+description: "File-locked Kanban project board coordinator (`specprism_board`) and pre-code specification & QA architect for parallel AI coding agents. Activate when coordinating stories/file locks on a SpecPrism Kanban board, planning a feature, writing a PRD/spec, refining ambiguous requirements, or generating traceable REQ-to-TC acceptance criteria and test plans."
 license: MIT
-compatibility: "Node.js 20+ standard library only (zero npm install required). Works read-only during triage across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus visual cloud sync at https://spec-prism.app."
+compatibility: "Node.js 20+ standard library only (zero npm install required). Works across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus live File-Locked Kanban Boards & remote MCP at https://spec-prism.app/mcp."
 metadata:
   version: "2.0.0"
-  domain: "spec-driven-development"
+  domain: "ai-kanban-and-spec-driven-development"
   homepage: "https://spec-prism.app"
 ---
 
-# SpecPrism — Socratic Product & QA Co-Architect
+# SpecPrism — File-Locked AI Kanban Board & Spec-to-Test Architect
 
 One-shot AI specifications fail because unstated edge cases, horizontal task slicing ("first build DB, then API, then UI"), and orphan requirements cause coding agents to guess in production.
 
