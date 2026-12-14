@@ -1,15 +1,15 @@
 ---
 name: specprism
-description: "Pre-code Socratic specification & QA co-architect that eliminates vibe-coding drift. Activate when asked to plan a feature, write a PRD/spec, refine ambiguous requirements, generate EARS/Given-When-Then acceptance criteria, or create traceable REQ-to-TC test plans. Scans brownfield/greenfield repos read-only, deals 3-4 Socratic Decision Cards, parks tangents to PARKING-LOT.md, gates specs through a deterministic validator, and compiles SPEC.md, TRACEABILITY.md, and Gherkin/test skeletons."
+description: "File-locked Kanban project board coordinator (`specprism_board`) and pre-code specification & QA architect for parallel AI coding agents. Activate when coordinating stories/file locks on a SpecPrism Kanban board, planning a feature, writing a PRD/spec, refining ambiguous requirements, or generating traceable REQ-to-TC acceptance criteria and test plans."
 license: MIT
-compatibility: "Node.js 20+ standard library only (zero npm install required). Works read-only during triage across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus visual cloud sync at https://spec-prism.app."
+compatibility: "Node.js 20+ standard library only (zero npm install required). Works across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus live File-Locked Kanban Boards & remote MCP at https://spec-prism.app/mcp."
 metadata:
   version: "2.0.0"
-  domain: "spec-driven-development"
+  domain: "ai-kanban-and-spec-driven-development"
   homepage: "https://spec-prism.app"
 ---
 
-# SpecPrism — Socratic Product & QA Co-Architect
+# SpecPrism — File-Locked AI Kanban Board & Spec-to-Test Architect
 
 One-shot AI specifications fail because unstated edge cases, horizontal task slicing ("first build DB, then API, then UI"), and orphan requirements cause coding agents to guess in production.
 
@@ -166,8 +166,9 @@ When working against a GitHub-linked Project Board on **https://spec-prism.app**
 5. `specprism_board({ action: "get_contract", workspaceSlug, cardCode: "US-001" })` — Load the story's `REQ-*` acceptance rules, `TC-*` test targets, Blast-Radius Impact, and Protected File Fences before editing code.
 6. `specprism_board({ action: "report_progress", workspaceSlug, cardCode: "US-001", progressPhase: "implementing" | "testing" | "opening_pr", summary, touchedPaths, passedTests, totalTests, prUrl })` — Stream live step-by-step progress onto the `3. In Progress` Kanban card while coding, running tests, and opening a PR.
 7. `specprism_board({ action: "reconcile_delta", workspaceSlug, cardCode: "US-001" })` — Reconcile an out-of-sync story when parent project rules change.
-8. `specprism_board({ action: "submit_uat", workspaceSlug, cardCode: "US-001", passedTests, totalTests, touchedPaths })` — Submit verified test counts and modified paths to promote the story to `review_uat`.
-9. `specprism_board({ action: "propose_signal" | "convert_signal" | "create_fast_track" | "refresh_architecture_map", workspaceSlug, ... })` — Log out-of-fence bugs (`propose_signal`), convert an open signal to a Ready `US-*` card (`convert_signal`), spin up a fenced bugfix/refactor/security card at `$0` LLM burn (`create_fast_track`), refresh the Living Architecture Map (`refresh_architecture_map`), or run `npx specprism@latest worktree <workspace-slug> <US-CODE>` locally.
+8. `specprism_board({ action: "submit_uat", workspaceSlug, cardCode: "US-001", passedTests, totalTests, touchedPaths, prUrl })` — Submit verified test counts and modified paths to promote the story to `review_uat`.
+9. `specprism_board({ action: "ship_card", workspaceSlug, cardCode: "US-001", prUrl, mergeSha })` — After merging the PR on GitHub, move the verified story to `5. Shipped` (`shipped`) with its `prUrl` and `mergeSha`, immediately unblocking dependent downstream stories.
+10. `specprism_board({ action: "propose_signal" | "convert_signal" | "create_fast_track" | "refresh_architecture_map", workspaceSlug, ... })` — Log out-of-fence bugs (`propose_signal`), convert an open signal to a Ready `US-*` card (`convert_signal`), spin up a fenced bugfix/refactor/security card at `$0` LLM burn (`create_fast_track`), refresh the Living Architecture Map (`refresh_architecture_map`), or run `npx specprism@latest worktree <workspace-slug> <US-CODE>` locally.
 
 ---
 

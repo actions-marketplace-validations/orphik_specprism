@@ -88,6 +88,7 @@ export interface SpecPrismBoardActionInput {
     | "report_progress"
     | "reconcile_delta"
     | "submit_uat"
+    | "ship_card"
     | "propose_signal"
     | "convert_signal"
     | "create_fast_track"
@@ -116,6 +117,8 @@ export interface SpecPrismBoardActionInput {
   touchedPaths?: string[];
   testFilePath?: string;
   prUrl?: string;
+  mergeSha?: string;
+  autoClaim?: boolean;
   summary?: string;
   agentHarness?: string;
   agentModelId?: string;
@@ -803,7 +806,7 @@ export async function dispatchStatelessMcpRpc(
             {
               name: "specprism_board",
               description:
-                "Coordinate live SpecPrism Project Boards from your IDE via Bearer sp_pat_*: inspect Architecture & Roadmap (get_overview), list stories with prerequisites & risk tiers (list_cards), claim stories with exclusive file-lease & prerequisite checks (claim_card), fetch full REQ-*/TC-*/Fence contracts (get_contract), stream live build progress onto 3. In Progress cards (report_progress), reconcile parent rule updates (reconcile_delta), submit UAT proofs (submit_uat), log out-of-fence bugs/signals (propose_signal), or spin up fast-track bug/security/hotfix cards (create_fast_track).",
+                "Coordinate live SpecPrism Project Boards from your IDE via Bearer sp_pat_*: inspect Architecture & Roadmap (get_overview), list stories with prerequisites & risk tiers (list_cards), claim stories with exclusive file-lease & prerequisite checks (claim_card), fetch full REQ-*/TC-*/Fence contracts (get_contract), stream live build progress onto 3. In Progress cards (report_progress), reconcile parent rule updates (reconcile_delta), submit UAT proofs (submit_uat), ship merged PR stories to 5. Shipped (ship_card), log out-of-fence bugs/signals (propose_signal), or spin up fast-track bug/security/hotfix cards (create_fast_track).",
               annotations: {
                 title: "Execution Board & File-Lease Coordinator",
                 readOnlyHint: false,
@@ -827,13 +830,14 @@ export async function dispatchStatelessMcpRpc(
                       "report_progress",
                       "reconcile_delta",
                       "submit_uat",
+                      "ship_card",
                       "propose_signal",
                       "convert_signal",
                       "create_fast_track",
                       "refresh_architecture_map",
                     ],
                     description:
-                      "Board operation: get_overview, list_cards, claim_card, release_card, get_contract, report_progress, reconcile_delta, submit_uat, propose_signal, convert_signal, create_fast_track, or refresh_architecture_map.",
+                      "Board operation: get_overview, list_cards, claim_card, release_card, get_contract, report_progress, reconcile_delta, submit_uat, ship_card, propose_signal, convert_signal, create_fast_track, or refresh_architecture_map.",
                   },
                   workspaceSlug: {
                     type: "string",
@@ -858,7 +862,7 @@ export async function dispatchStatelessMcpRpc(
                   cardCode: {
                     type: "string",
                     description:
-                      "Target story code (e.g. 'US-001') for claim_card, get_contract, report_progress, reconcile_delta, or submit_uat.",
+                      "Target story code (e.g. 'US-001') for claim_card, release_card, get_contract, report_progress, reconcile_delta, submit_uat, or ship_card.",
                   },
                   forceAllowOverlap: {
                     type: "boolean",
@@ -917,7 +921,18 @@ export async function dispatchStatelessMcpRpc(
                   },
                   prUrl: {
                     type: "string",
-                    description: "Optional GitHub Pull Request URL for report_progress or submit_uat.",
+                    description:
+                      "Optional GitHub Pull Request URL for report_progress, submit_uat, or ship_card.",
+                  },
+                  mergeSha: {
+                    type: "string",
+                    description:
+                      "Optional merged Git commit SHA (7-40 hex chars) recorded onto the 5. Shipped ledger when action is ship_card.",
+                  },
+                  autoClaim: {
+                    type: "boolean",
+                    description:
+                      "When true during report_progress on a 2. Ready to Build (locked) card, claims the card into 3. In Progress automatically after checking file-lock collisions.",
                   },
                   summary: {
                     type: "string",
@@ -1732,6 +1747,7 @@ export async function dispatchStatelessMcpRpc(
           "report_progress",
           "reconcile_delta",
           "submit_uat",
+          "ship_card",
           "propose_signal",
           "convert_signal",
           "create_fast_track",
@@ -1766,6 +1782,8 @@ export async function dispatchStatelessMcpRpc(
         touchedPaths: z.array(z.string().max(260)).max(100).optional(),
         testFilePath: z.string().max(260).optional(),
         prUrl: z.string().max(300).optional(),
+        mergeSha: z.string().max(80).optional(),
+        autoClaim: z.boolean().optional(),
         summary: z.string().max(8000).optional(),
         agentHarness: z.string().max(80).optional(),
         agentModelId: z.string().max(120).optional(),

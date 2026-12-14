@@ -1,4 +1,4 @@
-# SpecPrism (`specprism`) — Open-Core AI Product, Spec & Post-Code QA Co-Architect
+# SpecPrism (`specprism`) — File-Locked Kanban Boards, MCP Server & Spec-to-Test Guardrails for Parallel AI Coding Agents
 
 [![npm version](https://img.shields.io/npm/v/specprism?color=6366f1&label=npm%20specprism)](https://www.npmjs.com/package/specprism)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
@@ -9,9 +9,9 @@
 [![MCPRush](https://mcprush.com/badge/specprism-ai-product-qa-co-architect-mcp/compact.svg)](https://mcprush.com/to/specprism-ai-product-qa-co-architect-mcp?ref=badge)
 [![Dogfooded with SpecPrism](https://img.shields.io/badge/Dogfooded%20with-SpecPrism%20100%25%20REQ%E2%86%94TC-8b5cf6)](https://spec-prism.app)
 
-**Turn a rough 1–2 sentence feature idea into stress-tested scope decisions, vertical user stories (`US-*`), testable EARS `SHALL` requirements (`REQ-*`), 100% bi-directional test suites (`TC-*`), and visual Post-Code UAT Scorecards — from first prompt to verified release.**
+**Traditional boards like Jira, Trello, and Linear are passive sticky notes — hand vague tickets to parallel AI coding agents and you get guessed requirements and overwritten files. SpecPrism gives Claude Code, Cursor, and Antigravity a live 5-lane Kanban board with exclusive file locks (`specprism_board`), conflict-free parallel execution waves, 100% requirement-to-test (`REQ-* <-> TC-*`) contracts, live 4-stage build telemetry, and GitHub PR guardrails.**
 
-> **Evolved from [`monkey-paw`](https://github.com/orphik/monkey-paw):** SpecPrism folds all **6 Malicious Compliance Exploit Classes** and anti-slop guardrails from `monkey-paw` into a full-lifecycle workbench, Stateless MCP server, 9-LLM Dialect Diff Coach, and Post-Code UAT Readiness Gatekeeper — built so non-terminal PMs/TPMs, QA leads, and IDE engineers share one source of truth.
+> **Free & MIT Open-Core (BYOK, zero token markup):** Free up to 5 Builders + unlimited free read-only Reviewers at **[https://spec-prism.app](https://spec-prism.app)**, or run 100% locally via `npx specprism@latest` and `npx skills add orphik/specprism`. Built on deterministic anti-slop guardrails evolved from [`monkey-paw`](https://github.com/orphik/monkey-paw).
 
 - **Live Web Workbench & 5-Lane File-Locked Kanban Boards (Free Up to 5 Builders · $0 BYOK):** **[https://spec-prism.app](https://spec-prism.app)**
 - **Interactive Zero-Login Live Demo Board (Drag Cards & Test Exclusive File Locks):** **[https://spec-prism.app/studio/demo](https://spec-prism.app/studio/demo)**
@@ -30,8 +30,8 @@
 
 | Who You Are | Fastest Way to Start | What SpecPrism Gives You |
 | :--- | :--- | :--- |
-| **PMs, TPMs & New Builders** *(No terminal required)* | Open **[spec-prism.app](https://spec-prism.app)** and type 1–2 sentences | 3–4 paired PM/Engineer Socratic Scope Cards with Recommended defaults, live streaming vertical stories & tests, 1-click **Copy Agent Prompt**, and `/s/[slug]` stakeholder sign-off links |
-| **Engineers in AI IDEs** *(Brownfield & greenfield repos)* | Run `npx skills add orphik/specprism` | Scans your real framework/ORM/test runner read-only, catches 6 literal-agent exploit classes before code is written, edits EARS clauses inline (`edit-spec.mjs`), exports **Linear / GitHub Issues**, and locks Stage 5 **Regression Shields** |
+| **PMs, Founders & Small Teams** *(No terminal required)* | Open **[spec-prism.app](https://spec-prism.app)** or try **[spec-prism.app/studio/demo](https://spec-prism.app/studio/demo)** | Plain-English idea -> clarifying questions -> auto-rolled-up Product Roadmap & 5-lane File-Locked Kanban Board with live 4-stage AI progress, Living Architecture Maps, and 4 light/dark themes |
+| **Engineers Running Parallel AI Agents** *(Claude Code, Cursor, Antigravity)* | Connect `https://spec-prism.app/mcp` (`sp_pat_*`) + `npx skills add orphik/specprism` | Claim cards with exclusive file locks (`claim_card`), stream live IDE progress (`report_progress`), verify tests & file fences (`submit_uat`), ship merged PRs (`ship_card`), and isolate branches via `npx specprism@latest worktree` |
 | **Engineering & QA Teams** *(CI/CD & Post-Code UAT)* | Add `uses: orphik/specprism/action@main` + `verify-run` | Automated PR Spec-Drift Guard, **Post-Code UAT Readiness Rings** (Happy Path % vs. Negative Edge Cases % vs. Guardrails %) across Vitest/Playwright/JUnit XML, and **1-Click Dialect-Tuned Repair Prompts** |
 
 ---
