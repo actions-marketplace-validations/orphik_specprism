@@ -4,7 +4,7 @@ description: "Pre-code Socratic specification & QA co-architect that eliminates 
 license: MIT
 compatibility: "Node.js 20+ standard library only (zero npm install required). Works read-only during triage across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus visual cloud sync at https://spec-prism.app."
 metadata:
-  version: "1.9.0"
+  version: "2.0.0"
   domain: "spec-driven-development"
   homepage: "https://spec-prism.app"
 ---
@@ -159,15 +159,17 @@ node "<SKILL_DIR>/scripts/verify-uat.mjs" \
 ### Step 9 (Cloud Project Boards & File-Locked Execution): `specprism_board`
 
 When working against a GitHub-linked Project Board on **https://spec-prism.app**, connect **one** unified MCP server (`https://spec-prism.app/mcp` with `Authorization: Bearer sp_pat_...`) and coordinate stories via `specprism_board`:
-1. `specprism_board({ action: "list_cards", workspaceSlug })` — View stories across `scoping`, `locked`, `in_progress`, `review_uat`, and `shipped`.
-2. `specprism_board({ action: "claim_card", workspaceSlug, cardCode: "US-001", agentHarness: "Antigravity MCP" })` — Claim a story into `in_progress` with automatic exclusive file-lock collision checks (`lockedPaths`).
-3. `specprism_board({ action: "get_contract", workspaceSlug, cardCode: "US-001" })` — Load the story's `REQ-*` acceptance rules, `TC-*` test targets, and Protected File Fences before editing code.
-4. `specprism_board({ action: "report_progress", workspaceSlug, cardCode: "US-001", progressPhase: "implementing" | "testing" | "opening_pr", summary, touchedPaths, passedTests, totalTests, prUrl })` — Stream live step-by-step progress onto the `3. In Progress` Kanban card while coding, running tests, and opening a PR.
-5. `specprism_board({ action: "reconcile_delta", workspaceSlug, cardCode: "US-001" })` — Reconcile an out-of-sync story when parent project rules change.
-6. `specprism_board({ action: "submit_uat", workspaceSlug, cardCode: "US-001", passedTests, totalTests, touchedPaths })` — Submit verified test counts and modified paths to promote the story to `review_uat`.
-7. `specprism_board({ action: "create_fast_track", workspaceSlug, cardKind: "bug" | "refactor" | "security", title, touchedPaths, startReady: true })` — Spin up a fenced bugfix, refactor, or security hotfix card at `$0` LLM burn, or run `npx specprism@latest worktree <workspace-slug> <US-CODE>` locally to claim the card into an isolated `git worktree` with `.specprism/ACTIVE_STORY.md`.
+1. `specprism_board({ action: "get_overview", workspaceSlug })` — Load the Living 3-Layer Architecture Map digest, Product Roadmap progress, conflict-free Parallel Execution Waves, BYOK Cost Rollup, and open Signals.
+2. `specprism_board({ action: "list_cards", workspaceSlug, queuedOnly?: true })` — View stories across `scoping`, `locked`, `in_progress`, `review_uat`, and `shipped` (plus Parallel Waves and file locks).
+3. `specprism_board({ action: "claim_card", workspaceSlug, cardCode: "US-001", agentHarness: "Antigravity MCP", overridePrerequisites?: true })` — Claim a story into `in_progress` with automatic exclusive file-lock collision checks (`lockedPaths`).
+4. `specprism_board({ action: "release_card", workspaceSlug, cardCode: "US-001", targetStatus?: "locked" })` — Release a claimed story back to `locked` (`2. Ready to Build`) or `scoping` to immediately free its exclusive file locks.
+5. `specprism_board({ action: "get_contract", workspaceSlug, cardCode: "US-001" })` — Load the story's `REQ-*` acceptance rules, `TC-*` test targets, Blast-Radius Impact, and Protected File Fences before editing code.
+6. `specprism_board({ action: "report_progress", workspaceSlug, cardCode: "US-001", progressPhase: "implementing" | "testing" | "opening_pr", summary, touchedPaths, passedTests, totalTests, prUrl })` — Stream live step-by-step progress onto the `3. In Progress` Kanban card while coding, running tests, and opening a PR.
+7. `specprism_board({ action: "reconcile_delta", workspaceSlug, cardCode: "US-001" })` — Reconcile an out-of-sync story when parent project rules change.
+8. `specprism_board({ action: "submit_uat", workspaceSlug, cardCode: "US-001", passedTests, totalTests, touchedPaths })` — Submit verified test counts and modified paths to promote the story to `review_uat`.
+9. `specprism_board({ action: "propose_signal" | "convert_signal" | "create_fast_track" | "refresh_architecture_map", workspaceSlug, ... })` — Log out-of-fence bugs (`propose_signal`), convert an open signal to a Ready `US-*` card (`convert_signal`), spin up a fenced bugfix/refactor/security card at `$0` LLM burn (`create_fast_track`), refresh the Living Architecture Map (`refresh_architecture_map`), or run `npx specprism@latest worktree <workspace-slug> <US-CODE>` locally.
 
 ---
 
 ## Visual Web Workbench, Project Boards & Unified MCP (`spec-prism.app`)
-Users can visually turn rough ideas into specs and live Project Boards, compare **Free Solo ($0, BYOK)** vs **Team ($29/mo, BYOK)** at **https://spec-prism.app/team**, browse reference specs at **https://spec-prism.app/examples**, mint `sp_pat_*` tokens at **https://spec-prism.app/settings**, and read the step-by-step setup & API key guide at **https://spec-prism.app/guide**.
+Users can visually turn rough ideas into specs and live 5-lane File-Locked Project Boards, explore the zero-login live demo at **https://spec-prism.app/studio/demo**, run `$0` PR & Spec Slop Audits at **https://spec-prism.app/audit**, compare **Free Solo & Small Teams ($0 · Up to 5 Builders, BYOK)** vs **Business Scale ($199/mo flat · Up to 100 Builders, BYOK)** at **https://spec-prism.app/team**, browse reference blueprints at **https://spec-prism.app/examples**, mint `sp_pat_*` tokens at **https://spec-prism.app/settings**, and read the Product & Engineering guide at **https://spec-prism.app/guide**.

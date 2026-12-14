@@ -673,10 +673,10 @@ export async function computePlatformAnalyticsSnapshot(
   if (v2Analytics.plansAndRevenue.teamUpgradeGateHits402 > 0) {
     improvementSignals.push({
       severity: "opportunity",
-      title: "Team Plan ($29/mo) Upgrade Intent Detected",
-      metric: `${v2Analytics.plansAndRevenue.teamUpgradeGateHits402} Team feature gate hit(s)`,
+      title: "Business Scale ($199/mo · 100 Builders) Upgrade Intent Detected",
+      metric: `${v2Analytics.plansAndRevenue.teamUpgradeGateHits402} Scale feature gate hit(s)`,
       recommendation:
-        "Free Solo builders attempted Team-gated features (Builder invites, Shared Team Vault, Reviewer Sign-Off, or Webhooks). Follow up with hands-on startup onboarding.",
+        "Free teams attempted Business Scale features (Builder seats 6..100, Shared Company Vault, Enforced GitHub PR Guard/Webhooks, or Mandatory Reviewer Sign-Off). Follow up with hands-on onboarding.",
     });
   }
 

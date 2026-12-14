@@ -21,5 +21,5 @@ export * from "./audit/redteam-spec-jury.js";
 export * from "./import/external-spec-importer.js";
 export * from "./reverse/brownfield-reverse-spec.js";
 
-export const SPECPRISM_CORE_VERSION = "1.9.0";
+export const SPECPRISM_CORE_VERSION = "2.0.0";
 export const MCP_PROTOCOL_VERSION = "2026-07-28" as const;

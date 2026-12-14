@@ -1,5 +1,5 @@
 import { computeDeterministicSpecDelta } from "../pipeline/stage5-iterative-delta.js";
-import type { SpecIterationDocument } from "../schemas/index.js";
+import { type SpecIterationDocument, SpecIterationDocumentSchema } from "../schemas/index.js";
 
 export type DiffAuditViolationCode =
   | "regression_shield_tampered"
@@ -28,7 +28,7 @@ export interface ParsedDiffFile {
 }
 
 export interface DiffContractAuditInput {
-  spec: SpecIterationDocument;
+  spec?: SpecIterationDocument;
   gitDiff: string;
   baseSpec?: SpecIterationDocument;
   strictScope?: boolean;
@@ -52,6 +52,32 @@ const STANDARD_METADATA_PREFIXES = [
   "scripts/",
   ".agents/",
 ];
+
+const BASELINE_STANDALONE_DIFF_SPEC: SpecIterationDocument = SpecIterationDocumentSchema.parse({
+  projectId: "00000000-0000-4000-8000-000000000099",
+  iterationNumber: 1,
+  stage: "stage_1_triage",
+  targetDialectId: "anthropic-claude",
+  createdAt: "2026-12-11T00:00:00.000Z",
+  recommendedMcps: [],
+  triage: {
+    projectTitle: "Standalone Diff Slop Audit",
+    rawPrompt: "Audit pull request diff for fake-test slop, sensitive files, and hardcoded credentials.",
+    scopedVisionSummary: "Deterministic zero-burn pull request diff honesty verification.",
+    primaryActors: ["Engineer", "AI Coding Agent"],
+    explicitOutOfScopeV1: ["Full Stage 2 story generation during standalone diff audit"],
+    questions: [],
+    lockedAssumptions: [],
+  },
+  features: [],
+  criteria: [],
+  testCases: [],
+});
+
+const SENSITIVE_DIFF_FILE_RX =
+  /(?:^|\/)\.env(?:\.[A-Za-z0-9_-]+)?$|^\.github\/workflows\/.+\.ya?ml$|(?:^|\/)id_rsa$/i;
+const HARDCODED_DIFF_SECRET_RX =
+  /\b(?:sk_(?:live|test)_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{24,}|AKIA[0-9A-Z]{16})\b/;
 
 const STANDARD_ROOT_FILES = new Set([
   "package.json",
@@ -493,7 +519,14 @@ function scanTestFileEntrySurfaceTouch(
 }
 
 export function auditGitDiffAgainstSpec(input: DiffContractAuditInput): DiffContractAuditReport {
-  const { spec, gitDiff, baseSpec, strictScope = false, verifyEntryTouch = true } = input;
+  const hasExplicitSpec = Boolean(input.spec);
+  const spec = input.spec ?? BASELINE_STANDALONE_DIFF_SPEC;
+  const {
+    gitDiff,
+    baseSpec,
+    strictScope = false,
+    verifyEntryTouch = hasExplicitSpec,
+  } = input;
   const parsedFiles = parseUnifiedGitDiff(gitDiff);
   const violations: DiffAuditViolation[] = [];
 
@@ -557,13 +590,41 @@ export function auditGitDiffAgainstSpec(input: DiffContractAuditInput): DiffCont
       }
     }
 
-    // 2. Fake-test, Entry-Surface Route-Touch, and Production backdoor checks
+    // 2. Fake-test, Entry-Surface Route-Touch, Production backdoor, and Sensitive/Secret checks
     if (!file.isDeleted) {
       if (isTestFilePath(file.filePath)) {
         violations.push(...scanTestFileForCheating(file));
         violations.push(...scanTestFileEntrySurfaceTouch(file, spec, verifyEntryTouch));
       } else if (isCodeFilePath(file.filePath)) {
         violations.push(...scanProdFileForBackdoors(file));
+      }
+
+      if (
+        SENSITIVE_DIFF_FILE_RX.test(file.filePath) &&
+        !file.filePath.endsWith(".env.example")
+      ) {
+        violations.push({
+          code: "production_backdoor_or_slop",
+          severity: "warning",
+          filePath: file.filePath,
+          message: `Sensitive environment or CI workflow file modified ('${file.filePath}').`,
+          remediation:
+            "Verify AI coding agents did not weaken CI gates or commit environment secrets.",
+        });
+      }
+
+      for (const line of file.addedLines) {
+        if (HARDCODED_DIFF_SECRET_RX.test(line)) {
+          violations.push({
+            code: "production_backdoor_or_slop",
+            severity: "critical",
+            filePath: file.filePath,
+            message: "Potential hardcoded API key or live credential token added in diff.",
+            remediation: "Move credentials to environment variables or encrypted vault storage.",
+            evidenceLine: line.trim().slice(0, 80),
+          });
+          break;
+        }
       }
     }
 

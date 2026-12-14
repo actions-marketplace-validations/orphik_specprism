@@ -13,12 +13,15 @@
 
 > **Evolved from [`monkey-paw`](https://github.com/orphik/monkey-paw):** SpecPrism folds all **6 Malicious Compliance Exploit Classes** and anti-slop guardrails from `monkey-paw` into a full-lifecycle workbench, Stateless MCP server, 9-LLM Dialect Diff Coach, and Post-Code UAT Readiness Gatekeeper — built so non-terminal PMs/TPMs, QA leads, and IDE engineers share one source of truth.
 
-- **Live Web Workbench (Instant Anonymous Sandbox + Free Daily Runs + Multi-Key BYOK):** **[https://spec-prism.app](https://spec-prism.app)**
-- **Import `spec-kit`, `OpenSpec`, PRDs & Brownfield Code (6-Class Loophole Scanner):** **[https://spec-prism.app/import](https://spec-prism.app/import)**
-- **Free MCP Server Compliance Grader (100-pt TDQS, Handshake & Registry Audit):** **[https://spec-prism.app/mcp-grader](https://spec-prism.app/mcp-grader)**
-- **SDD Framework Comparison (`spec-kit` vs. OpenSpec vs. AWS Kiro vs. BMAD vs. SpecPrism):** **[https://spec-prism.app/compare](https://spec-prism.app/compare)**
-- **Beginner-to-Expert Interactive Guide (`v2.0`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
-- **Reference Specifications Gallery:** **[https://spec-prism.app/examples](https://spec-prism.app/examples)**
+- **Live Web Workbench & 5-Lane File-Locked Kanban Boards (Free Up to 5 Builders · $0 BYOK):** **[https://spec-prism.app](https://spec-prism.app)**
+- **Interactive Zero-Login Live Demo Board (Drag Cards & Test Exclusive File Locks):** **[https://spec-prism.app/studio/demo](https://spec-prism.app/studio/demo)**
+- **Free PR & Spec Slop Audit ($0-Burn Git Diff Fake-Test & Secret Scanner):** **[https://spec-prism.app/audit](https://spec-prism.app/audit)**
+- **Import `spec-kit`, `OpenSpec`, PRDs & Brownfield Code (1-Click Import -> Kanban Board):** **[https://spec-prism.app/import](https://spec-prism.app/import)**
+- **Free MCP Server Compliance Grader & Frontier Leaderboard:** **[https://spec-prism.app/mcp-grader](https://spec-prism.app/mcp-grader)** · **[https://spec-prism.app/leaderboard](https://spec-prism.app/leaderboard)**
+- **Plans — Free Solo & Small Teams ($0 · Up to 5 Builders) vs. Business Scale ($199/mo Flat · Up to 100 Builders):** **[https://spec-prism.app/team](https://spec-prism.app/team)**
+- **SDD & AI Execution Board Comparison (Linear/Jira, Cursor/Devin, `spec-kit`, OpenSpec, AWS Kiro & BMAD):** **[https://spec-prism.app/compare](https://spec-prism.app/compare)**
+- **Product & Engineering Interactive Guide (`v2.0`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
+- **Blueprint Template Gallery (1-Click Clone to Kanban Board):** **[https://spec-prism.app/examples](https://spec-prism.app/examples)**
 - **Official MCP Registry ID:** `io.github.orphik/specprism` (`stdio` & Streamable HTTP `https://spec-prism.app/mcp`)
 
 ---
@@ -112,7 +115,7 @@ Mint an optional cloud-sync token (`sp_pat_*`) at **[https://spec-prism.app/sett
 | [`packages/db`](./packages/db) | [`@specprism/db`](https://www.npmjs.com/package/@specprism/db) | Unified PostgreSQL Drizzle ORM (`@electric-sql/pglite` embedded locally, PostgreSQL 17 + `pgvector` in cloud) |
 | [`packages/registry-sync`](./packages/registry-sync) | [`@specprism/registry-sync`](https://www.npmjs.com/package/@specprism/registry-sync) | Live OpenRouter, LiteLLM, Official MCP Registry, Smithery & local Ollama discovery |
 | [`packages/mcp-server`](./packages/mcp-server) | [`@specprism/mcp-server`](https://www.npmjs.com/package/@specprism/mcp-server) | Zero-session Stateless MCP `2026-07-28` server (`stdio` + Streamable HTTP, 12 cohesive tools incl. `specprism_audit_diff`, `specprism_import_spec`, `specprism_reverse_spec`, `specprism_redteam_spec` & `specprism_board`) |
-| [`packages/cli`](./packages/cli) | [`specprism`](https://www.npmjs.com/package/specprism) | Standalone CLI (`adopt`, `redteam`, `audit-diff`, `import`, `audit-mcp`, `validate`, `edit-req`, `issues`, `ci-guard`, `verify-run --sync`, `sync-surface`, `delta`, `mcp`) |
+| [`packages/cli`](./packages/cli) | [`specprism`](https://www.npmjs.com/package/specprism) | Standalone CLI (`worktree`, `adopt`, `redteam`, `audit-diff`, `mutate-check`, `import`, `audit-mcp`, `validate`, `edit-req`, `issues`, `ci-guard`, `verify-run --sync`, `sync-surface`, `delta`, `mcp`) |
 | [`dialects/`](./dialects) | Bundled | Hot-reloadable prompt & anti-slop rulebooks for 9 frontier LLM families (Anthropic, OpenAI, Gemini, DeepSeek, Qwen, xAI, Meta, Mistral, Local) |
 | [`skills/specprism`](./skills/specprism) | `npx skills add orphik/specprism` | Zero-dependency IDE Agent Skill + deterministic validator & UAT scripts |
 | [`action/`](./action) | `orphik/specprism/action@main` | Composite GitHub Action for PR Spec-Drift & Post-Code UAT gates |
