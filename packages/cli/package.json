@@ -1,6 +1,6 @@
 {
   "name": "specprism",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "mcpName": "io.github.orphik/specprism",
   "license": "MIT",
   "description": "SpecPrism CLI & MCP — Open-core file-locked Kanban project boards, git worktree isolation, spec-to-test contracts & PR guardrails for parallel AI coding agents.",

@@ -3,7 +3,7 @@
   "name": "io.github.orphik/specprism",
   "title": "SpecPrism — File-Locked AI Kanban Board, Specs & Test Guardrails",
   "description": "File-locked Kanban boards, spec-to-test contracts & PR guardrails for parallel AI coding agents.",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "websiteUrl": "https://spec-prism.app",
   "icons": [
     {
@@ -29,7 +29,7 @@
     {
       "registryType": "npm",
       "identifier": "specprism",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "packageArguments": [
         {
           "type": "positional",
