@@ -105,6 +105,7 @@ Mint an optional cloud-sync token (`sp_pat_*`) at **[https://spec-prism.app/sett
   }
 }
 ```
+Before installing locally, you can also inspect SpecPrism on **[Glama (`orphik/specprism`)](https://glama.ai/mcp/servers/orphik/specprism)** (and its remote **[Glama Connector](https://glama.ai/mcp/connectors/io.github.orphik/specprism)**) to browse all 12 tool schemas, check its quality score, or test calls live in your browser with the **[Glama MCP Inspector](https://glama.ai/mcp/inspector)**.
 
 ---
 
