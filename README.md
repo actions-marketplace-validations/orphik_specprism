@@ -7,6 +7,7 @@
 [![Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.orphik/specprism/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.orphik/specprism)
 [![M8ven Score](https://m8ven.ai/badge/mcp/orphik-specprism-6e9xd3?v=a4f7c187d124e26a99d32fbbde1d516)](https://m8ven.ai/mcp/orphik-specprism-6e9xd3?s=readme)
 [![MCPRush](https://mcprush.com/badge/specprism-ai-product-qa-co-architect-mcp/compact.svg)](https://mcprush.com/to/specprism-ai-product-qa-co-architect-mcp?ref=badge)
+[![Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-orphik-specprism?utm_source=badge)
 [![Dogfooded with SpecPrism](https://img.shields.io/badge/Dogfooded%20with-SpecPrism%20100%25%20REQ%E2%86%94TC-8b5cf6)](https://spec-prism.app)
 
 **Traditional boards like Jira, Trello, and Linear are passive sticky notes — hand vague tickets to parallel AI coding agents and you get guessed requirements and overwritten files. SpecPrism gives Claude Code, Cursor, and Antigravity a live 5-lane Kanban board with exclusive file locks (`specprism_board`), conflict-free parallel execution waves, 100% requirement-to-test (`REQ-* <-> TC-*`) contracts, live 4-stage build telemetry, and GitHub PR guardrails.**
