@@ -94,6 +94,15 @@ writeFileSync(join(outDir, "TRACEABILITY.md"), traceLines.join("\n") + "\n", "ut
 const dialectKey = String(args.dialect || "claude").toLowerCase();
 const useXml = dialectKey.startsWith("claude") || dialectKey.startsWith("gemini");
 const useCompactJson = dialectKey === "compact" || dialectKey.startsWith("ollama");
+const postureMode = doc.critiquePosture === "standard" ? "standard" : "adversarial";
+const customRules = String(doc.critiqueCustomRules || "").trim().slice(0, 500);
+const basePostureDirective =
+  postureMode === "standard"
+    ? "[Critique Posture: STANDARD COLLABORATIVE] Use constructive, open-ended phrasing suited for early brainstorming while surfacing concrete scope risks, edge cases, and testability trade-offs concisely."
+    : '[Critique Posture: ADVERSARIAL PEER] Zero validation or cheerleading (never say "Great idea" or "Makes sense"). Hold technical ground unless given new facts, code, or math. Challenge unit economics, latency, operational overhead, concurrency races, and failure modes with concrete evidence. Pitch one simpler or higher-leverage alternative whenever cutting scope beats adding code.';
+const postureDirective = customRules
+  ? `${basePostureDirective} Team constraints: ${customRules.replace(/\s+/g, " ").split(" ").slice(0, 80).join(" ")}`
+  : basePostureDirective;
 
 const handoff = useCompactJson
   ? [
@@ -102,6 +111,7 @@ const handoff = useCompactJson
       "```json",
       JSON.stringify(
         {
+          critiquePosture: { mode: postureMode, directive: postureDirective },
           vision: doc.triage.scopedVisionSummary,
           nonGoals: doc.triage.explicitOutOfScopeV1 ?? [],
           stories: allStories.map((s) => ({
@@ -130,6 +140,8 @@ const handoff = useCompactJson
   ? [
       "Implement each SpecPrism vertical slice using strict Red -> Green -> Refactor TDD.",
       "",
+      `<critique_posture>\n${postureDirective}\n</critique_posture>`,
+      "",
       `<scoped_vision>\n${doc.triage.scopedVisionSummary}\nOut-of-Scope v1: ${(doc.triage.explicitOutOfScopeV1 ?? []).join("; ")}\n</scoped_vision>`,
       "",
       `<vertical_stories>\n${allStories.map((s) => `[${s.id}] ${s.title} (${s.touchpoints.entrySurface} -> ${s.touchpoints.domainLogic} -> ${s.touchpoints.persistenceOrExternal})`).join("\n")}\n</vertical_stories>`,
@@ -141,6 +153,8 @@ const handoff = useCompactJson
     ].join("\n")
   : [
       `# Developer Implementation Contract (${dialectKey.toUpperCase()} · Red -> Green -> Refactor)`,
+      "",
+      `## Critique Posture\n${postureDirective}`,
       "",
       `## Scoped Vision\n${doc.triage.scopedVisionSummary}`,
       "",

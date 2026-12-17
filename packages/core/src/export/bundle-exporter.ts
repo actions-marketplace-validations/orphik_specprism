@@ -1,6 +1,11 @@
 import type { DialectProfile, SpecIterationDocument, TestCase } from "../schemas/index.js";
 import { buildGitHubActionWorkflowYaml } from "../ci/pr-drift-guard.js";
 import { compileAgentHandoffPrompt } from "../dialects/compiler.js";
+import {
+  renderAntigravityColleagueRuleMarkdown,
+  renderClaudeCritiqueRuleMarkdown,
+  renderCursorCritiqueRuleMarkdown,
+} from "../posture/critique-posture.js";
 import { compileIssueTrackerBacklog } from "./issue-tracker-exporter.js";
 
 export interface ExportedSpecFile {
@@ -13,6 +18,7 @@ export interface ExportedSpecFile {
     | "issues_backlog"
     | "gh_issues_script"
     | "ci_workflow"
+    | "agent_rule"
     | "gherkin_feature"
     | "test_skeleton";
   testCaseIds?: string[];
@@ -140,6 +146,27 @@ export function exportSpecBundleFiles(
     path: "specprism/create-github-issues.sh",
     content: issueExport.ghCliScript,
     kind: "gh_issues_script",
+  });
+
+  // 4c. Always-On Critique Posture Rules for Antigravity, Claude Code & Cursor
+  const postureInput = {
+    mode: doc.critiquePosture,
+    customRules: doc.critiqueCustomRules,
+  };
+  files.push({
+    path: ".agents/rules/colleague.md",
+    content: renderAntigravityColleagueRuleMarkdown(postureInput),
+    kind: "agent_rule",
+  });
+  files.push({
+    path: "CLAUDE.md",
+    content: renderClaudeCritiqueRuleMarkdown(postureInput),
+    kind: "agent_rule",
+  });
+  files.push({
+    path: ".cursorrules",
+    content: renderCursorCritiqueRuleMarkdown(postureInput),
+    kind: "agent_rule",
   });
 
   // 5. Runnable Gherkin .feature files per Vertical Story

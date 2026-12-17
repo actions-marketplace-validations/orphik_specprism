@@ -1,4 +1,5 @@
 export * from "./schemas/index.js";
+export * from "./posture/critique-posture.js";
 export * from "./llm/provider-router.js";
 export * from "./pipeline/stage1-socratic-triage.js";
 export * from "./pipeline/loophole-taxonomy.js";

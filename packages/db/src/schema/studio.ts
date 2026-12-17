@@ -101,6 +101,8 @@ export const studioWorkspaces = pgTable("studio_workspaces", {
   defaultBranch: text("default_branch").notNull().default("main"),
   visionSummary: text("vision_summary").notNull().default(""),
   architectureRules: jsonb("architecture_rules").$type<string[]>().notNull().default([]),
+  critiquePosture: text("critique_posture").notNull().default("adversarial"),
+  critiqueCustomRules: text("critique_custom_rules").notNull().default(""),
   encryptedGithubToken: text("encrypted_github_token"),
   githubTokenHint: text("github_token_hint"),
   githubInstallationId: text("github_installation_id"),

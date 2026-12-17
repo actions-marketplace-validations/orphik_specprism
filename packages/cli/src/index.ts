@@ -33,14 +33,19 @@ import {
   ingestUatReport,
   MCP_PROTOCOL_VERSION,
   type McpComplianceSnapshot,
+  normalizeCritiquePostureMode,
   normalizePushedSurfaceJson,
   probeRemoteMcpServerSsrfSafe,
   redTeamSpecAdversarially,
+  renderAntigravityColleagueRuleMarkdown,
+  renderCursorCritiqueRuleMarkdown,
   reverseExtractBrownfieldSpec,
   runTargetedMutationSanity,
+  sanitizeCritiqueCustomRules,
   SPECPRISM_CORE_VERSION,
   type SpecIterationDocument,
   SpecIterationDocumentSchema,
+  upsertClaudeMdCritiquePosture,
 } from "@specprism/core";
 import { runStdioMcpServer } from "@specprism/mcp-server";
 
@@ -53,7 +58,7 @@ export function formatCliHelp(): string {
     formatCliBanner(),
     "",
     "Usage:",
-    "  specprism init                                    Create .specprism/ workspace folder",
+    "  specprism init [--posture adversarial|standard]   Create .specprism/ + .agents/rules/colleague.md, CLAUDE.md, .cursorrules",
     "  specprism validate <path-to-spec.json>            Validate vertical slices & REQ-to-TC coverage",
     "  specprism audit-diff [spec.json] [patch.diff]     Audit git diff vs Regression Shields, route-touch & slop",
     "  specprism mutate-check <spec.json> <src> --test-cmd \"...\"  Run targeted SHALL fault-injection sanity",
@@ -202,9 +207,69 @@ export function runCli(argv: string[]): number {
   }
 
   if (cmd === "init") {
+    let postureMode: "adversarial" | "standard" = "adversarial";
+    let customRules = "";
+    let writeIdeRules = true;
+    let forceCursorMdc = false;
+
+    for (let i = 1; i < argv.length; i += 1) {
+      const tok = argv[i]!;
+      if (tok === "--posture" && argv[i + 1]) {
+        postureMode = normalizeCritiquePostureMode(argv[++i]!.trim().toLowerCase());
+      } else if (tok === "--custom-rules" && argv[i + 1]) {
+        customRules = sanitizeCritiqueCustomRules(argv[++i]!);
+      } else if (tok === "--no-ide-rules") {
+        writeIdeRules = false;
+      } else if (tok === "--cursor-mdc") {
+        forceCursorMdc = true;
+      }
+    }
+
     const dir = resolve(process.cwd(), ".specprism");
     mkdirSync(dir, { recursive: true });
-    console.log(`[specprism] Initialized ${dir}`);
+
+    const writtenFiles: string[] = [dir];
+    if (writeIdeRules) {
+      const postureOpts = { mode: postureMode, customRules };
+
+      // 1. Antigravity always_on workspace rule (.agents/rules/colleague.md)
+      const agyRulesDir = resolve(process.cwd(), ".agents", "rules");
+      mkdirSync(agyRulesDir, { recursive: true });
+      const colleaguePath = join(agyRulesDir, "colleague.md");
+      writeFileSync(colleaguePath, renderAntigravityColleagueRuleMarkdown(postureOpts), "utf8");
+      writtenFiles.push(".agents/rules/colleague.md");
+
+      // 2. Claude Code (CLAUDE.md — idempotent marker upsert preserving existing sections)
+      const claudeMdPath = resolve(process.cwd(), "CLAUDE.md");
+      const existingClaude = existsSync(claudeMdPath) ? readFileSync(claudeMdPath, "utf8") : "";
+      writeFileSync(
+        claudeMdPath,
+        upsertClaudeMdCritiquePosture(existingClaude, postureOpts),
+        "utf8"
+      );
+      writtenFiles.push("CLAUDE.md");
+
+      // 3. Cursor (.cursorrules + .cursor/rules/colleague.mdc when .cursor/ exists or --cursor-mdc)
+      const cursorRulesPath = resolve(process.cwd(), ".cursorrules");
+      writeFileSync(cursorRulesPath, renderCursorCritiqueRuleMarkdown(postureOpts), "utf8");
+      writtenFiles.push(".cursorrules");
+
+      const cursorDir = resolve(process.cwd(), ".cursor");
+      if (forceCursorMdc || existsSync(cursorDir)) {
+        const cursorMdcDir = join(cursorDir, "rules");
+        mkdirSync(cursorMdcDir, { recursive: true });
+        writeFileSync(
+          join(cursorMdcDir, "colleague.mdc"),
+          renderCursorCritiqueRuleMarkdown({ ...postureOpts, mdcFrontmatter: true }),
+          "utf8"
+        );
+        writtenFiles.push(".cursor/rules/colleague.mdc");
+      }
+    }
+
+    console.log(
+      `[specprism] Initialized ${writtenFiles.join(", ")} (Critique Posture: ${postureMode})`
+    );
     return 0;
   }
 
@@ -213,7 +278,24 @@ export function runCli(argv: string[]): number {
       [".specprism/spec.json", "specprism/spec.json"]
         .map((c) => resolve(process.cwd(), c))
         .find((p) => existsSync(p)) ?? resolve(process.cwd(), ".specprism/spec.json");
+    let localPosture: "adversarial" | "standard" = "adversarial";
+    let localCustomRules: string | undefined;
+    if (existsSync(localSpecPath)) {
+      try {
+        const parsedLocal = SpecIterationDocumentSchema.safeParse(
+          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
+        );
+        if (parsedLocal.success) {
+          localPosture = parsedLocal.data.critiquePosture ?? "adversarial";
+          localCustomRules = parsedLocal.data.critiqueCustomRules;
+        }
+      } catch {
+        // Ignore malformed local spec at startup
+      }
+    }
     void runStdioMcpServer({
+      critiquePosture: localPosture,
+      critiqueCustomRules: localCustomRules,
       async listUserSpecs() {
         if (!existsSync(localSpecPath)) return [];
         const parsed = SpecIterationDocumentSchema.safeParse(

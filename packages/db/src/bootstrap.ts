@@ -17,6 +17,8 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "is_supporter" boolean NOT NULL DEFAULT false,
       "supporter_since" timestamptz,
       "radar_opt_in" boolean NOT NULL DEFAULT true,
+      "critique_posture" text NOT NULL DEFAULT 'adversarial',
+      "critique_custom_rules" text NOT NULL DEFAULT '',
       "daily_free_runs_used" integer NOT NULL DEFAULT 0,
       "daily_quota_reset_at" timestamptz,
       "created_at" timestamptz NOT NULL DEFAULT now(),
@@ -287,6 +289,8 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "default_branch" text NOT NULL DEFAULT 'main',
       "vision_summary" text NOT NULL DEFAULT '',
       "architecture_rules" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "critique_posture" text NOT NULL DEFAULT 'adversarial',
+      "critique_custom_rules" text NOT NULL DEFAULT '',
       "encrypted_github_token" text,
       "github_token_hint" text,
       "github_installation_id" text,
@@ -547,5 +551,21 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
 
   await db.execute(sql`
     ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "github_issue_number" integer;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "critique_posture" text NOT NULL DEFAULT 'adversarial';
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "critique_custom_rules" text NOT NULL DEFAULT '';
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "critique_posture" text NOT NULL DEFAULT 'adversarial';
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "critique_custom_rules" text NOT NULL DEFAULT '';
   `);
 }

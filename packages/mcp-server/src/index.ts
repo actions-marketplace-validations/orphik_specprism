@@ -4,12 +4,14 @@ import {
   applyRedTeamHardeningPatches,
   auditGitDiffAgainstSpec,
   type BrownfieldSourceFile,
+  buildCritiquePostureMetadata,
   BUILTIN_DIALECT_PROFILES,
   compileAgentHandoffPrompt,
   compileFailingBugTickets,
   compileIssueTrackerBacklog,
   compileUatRepairPrompt,
   computeDeterministicSpecDelta,
+  type CritiquePostureMode,
   exportSpecBundleFiles,
   formatDiffAuditMarkdown,
   importExternalMarkdownSpec,
@@ -136,6 +138,11 @@ export interface SpecPrismBoardActionInput {
 export interface StatelessMcpServerOptions {
   signingSecret?: string;
   actorUserId?: string | null;
+  critiquePosture?: CritiquePostureMode;
+  critiqueCustomRules?: string;
+  resolveWorkspaceCritiquePosture?: (
+    workspaceSlug: string
+  ) => Promise<{ mode?: CritiquePostureMode | string | null; customRules?: string | null } | null>;
   runTriageLlm?: (rawPrompt: string) => Promise<SocraticTriage>;
   persistTriageSpec?: (doc: SpecIterationDocument) => Promise<{ projectId: string; url?: string }>;
   listUserSpecs?: () => Promise<Array<{ id: string; title: string; stage: string }>>;
@@ -1027,6 +1034,15 @@ export async function dispatchStatelessMcpRpc(
       string,
       unknown
     >;
+    const defaultPosture = buildCritiquePostureMetadata({
+      mode: options.critiquePosture,
+      customRules: options.critiqueCustomRules,
+    });
+    const resolveSpecPosture = (spec?: SpecIterationDocument) =>
+      buildCritiquePostureMetadata({
+        mode: spec?.critiquePosture ?? options.critiquePosture,
+        customRules: spec?.critiqueCustomRules ?? options.critiqueCustomRules,
+      });
 
     if (toolName === "specprism_triage_idea") {
       const ideaPrompt = String(toolArgs.ideaPrompt ?? "").trim();
@@ -1084,6 +1100,7 @@ export async function dispatchStatelessMcpRpc(
             result: {
               protocolVersion: MCP_PROTOCOL_VERSION,
               status: "elicitation_required",
+              critiquePosture: defaultPosture,
               elicitation: {
                 message:
                   "Confirm or override the Socratic Scope & Boundary Decision Cards to lock ASM-* assumptions.",
@@ -1095,7 +1112,7 @@ export async function dispatchStatelessMcpRpc(
               content: [
                 {
                   type: "text",
-                  text: `Generated ${draftTriage.questions.length} Socratic Scope Cards for '${draftTriage.projectTitle}'. Re-invoke specprism_triage_idea with requestState, draftTriage, and answers to lock ASM-* assumptions.`,
+                  text: `${defaultPosture.directive}\n\nGenerated ${draftTriage.questions.length} Socratic Scope Cards for '${draftTriage.projectTitle}'. Re-invoke specprism_triage_idea with requestState, draftTriage, and answers to lock ASM-* assumptions.`,
                 },
               ],
             },
@@ -1128,6 +1145,8 @@ export async function dispatchStatelessMcpRpc(
           testCases: [],
           recommendedMcps: [],
           targetDialectId: "anthropic-claude",
+          critiquePosture: defaultPosture.mode,
+          ...(defaultPosture.customRules ? { critiqueCustomRules: defaultPosture.customRules } : {}),
           createdAt: new Date().toISOString(),
         });
 
@@ -1144,6 +1163,7 @@ export async function dispatchStatelessMcpRpc(
             result: {
               protocolVersion: MCP_PROTOCOL_VERSION,
               status: "triage_locked",
+              critiquePosture: defaultPosture,
               projectId: persisted.projectId,
               workbenchUrl: persisted.url,
               lockedAssumptions: lockedTriage.lockedAssumptions,
@@ -1151,7 +1171,7 @@ export async function dispatchStatelessMcpRpc(
               content: [
                 {
                   type: "text",
-                  text: `Locked ${lockedTriage.lockedAssumptions.length} scope assumptions (ASM-*) for project ${persisted.projectId}.`,
+                  text: `${defaultPosture.directive}\n\nLocked ${lockedTriage.lockedAssumptions.length} scope assumptions (ASM-*) for project ${persisted.projectId}.`,
                 },
               ],
             },
@@ -1284,7 +1304,11 @@ export async function dispatchStatelessMcpRpc(
       const dialect =
         BUILTIN_DIALECT_PROFILES.find((d) => d.id === requestedDialect) ??
         BUILTIN_DIALECT_PROFILES[0]!;
-      const handoff = compileAgentHandoffPrompt(parsedSpec.data, dialect);
+      const specPosture = resolveSpecPosture(parsedSpec.data);
+      const handoff = compileAgentHandoffPrompt(parsedSpec.data, dialect, {
+        mode: specPosture.mode,
+        customRules: specPosture.customRules,
+      });
       return {
         status: 200,
         cacheControl: "no-store",
@@ -1295,6 +1319,7 @@ export async function dispatchStatelessMcpRpc(
             protocolVersion: MCP_PROTOCOL_VERSION,
             dialectId: dialect.id,
             displayName: dialect.displayName,
+            critiquePosture: specPosture,
             prompt: handoff.prompt,
             appliedAnnotations: handoff.appliedAnnotations,
             content: [{ type: "text", text: handoff.prompt }],
@@ -1505,6 +1530,7 @@ export async function dispatchStatelessMcpRpc(
         verifyEntryTouch: Boolean(validatedSpec) && toolArgs.verifyEntryTouch !== false,
       });
       const markdown = formatDiffAuditMarkdown(audit);
+      const diffPosture = resolveSpecPosture(validatedSpec);
 
       return {
         status: 200,
@@ -1514,9 +1540,10 @@ export async function dispatchStatelessMcpRpc(
           id: id ?? null,
           result: {
             protocolVersion: MCP_PROTOCOL_VERSION,
+            critiquePosture: diffPosture,
             audit,
             markdown,
-            content: [{ type: "text", text: markdown }],
+            content: [{ type: "text", text: `${diffPosture.directive}\n\n${markdown}` }],
           },
         },
       };
@@ -1558,6 +1585,7 @@ export async function dispatchStatelessMcpRpc(
             id: id ?? null,
             result: {
               protocolVersion: MCP_PROTOCOL_VERSION,
+              critiquePosture: defaultPosture,
               detectedFormat: imported.detectedFormat,
               preImportImmunityScore: imported.preImportImmunityScore,
               postImportImmunityScore: imported.postImportImmunityScore,
@@ -1566,7 +1594,9 @@ export async function dispatchStatelessMcpRpc(
               spec: imported.spec,
               workbenchUrl,
               auditMarkdown: imported.auditMarkdown,
-              content: [{ type: "text", text: imported.auditMarkdown }],
+              content: [
+                { type: "text", text: `${defaultPosture.directive}\n\n${imported.auditMarkdown}` },
+              ],
             },
           },
         };
@@ -1633,6 +1663,7 @@ export async function dispatchStatelessMcpRpc(
             id: id ?? null,
             result: {
               protocolVersion: MCP_PROTOCOL_VERSION,
+              critiquePosture: defaultPosture,
               extractedEndpoints: extracted.extractedEndpoints,
               extractedTables: extracted.extractedTables,
               existingShieldCount: extracted.existingShieldCount,
@@ -1641,7 +1672,12 @@ export async function dispatchStatelessMcpRpc(
               spec: extracted.spec,
               workbenchUrl,
               summaryMarkdown: extracted.summaryMarkdown,
-              content: [{ type: "text", text: extracted.summaryMarkdown }],
+              content: [
+                {
+                  type: "text",
+                  text: `${defaultPosture.directive}\n\n${extracted.summaryMarkdown}`,
+                },
+              ],
             },
           },
         };
@@ -1719,6 +1755,7 @@ export async function dispatchStatelessMcpRpc(
         }
       }
 
+      const redteamPosture = resolveSpecPosture(parsedSpec.data);
       return {
         status: 200,
         cacheControl: "no-store",
@@ -1727,10 +1764,13 @@ export async function dispatchStatelessMcpRpc(
           id: id ?? null,
           result: {
             protocolVersion: MCP_PROTOCOL_VERSION,
+            critiquePosture: redteamPosture,
             report,
             hardenedSpec,
             workbenchUrl,
-            content: [{ type: "text", text: report.reportMarkdown }],
+            content: [
+              { type: "text", text: `${redteamPosture.directive}\n\n${report.reportMarkdown}` },
+            ],
           },
         },
       };
@@ -1850,6 +1890,26 @@ export async function dispatchStatelessMcpRpc(
 
       try {
         const outcome = await options.executeBoardAction(parsedBoard.data);
+        const isBoardDecisionBoundary =
+          parsedBoard.data.action === "get_overview" ||
+          parsedBoard.data.action === "get_contract" ||
+          parsedBoard.data.action === "reconcile_delta";
+        let enrichedOutcome: Record<string, unknown> = outcome;
+        if (isBoardDecisionBoundary && !("critiquePosture" in outcome)) {
+          const resolvedWsPosture = options.resolveWorkspaceCritiquePosture
+            ? await options
+                .resolveWorkspaceCritiquePosture(parsedBoard.data.workspaceSlug)
+                .catch(() => null)
+            : null;
+          const wsPostureMeta = buildCritiquePostureMetadata({
+            mode: resolvedWsPosture?.mode ?? options.critiquePosture,
+            customRules: resolvedWsPosture?.customRules ?? options.critiqueCustomRules,
+          });
+          enrichedOutcome = {
+            ...outcome,
+            critiquePosture: wsPostureMeta,
+          };
+        }
         return {
           status: 200,
           cacheControl: "no-store",
@@ -1858,9 +1918,9 @@ export async function dispatchStatelessMcpRpc(
             id: id ?? null,
             result: {
               protocolVersion: MCP_PROTOCOL_VERSION,
-              ...outcome,
-              structuredContent: outcome,
-              content: [{ type: "text", text: JSON.stringify(outcome, null, 2) }],
+              ...enrichedOutcome,
+              structuredContent: enrichedOutcome,
+              content: [{ type: "text", text: JSON.stringify(enrichedOutcome, null, 2) }],
             },
           },
         };
@@ -2065,23 +2125,30 @@ export async function dispatchStatelessMcpRpc(
       string,
       string
     >;
+    const promptPosture = buildCritiquePostureMetadata({
+      mode: options.critiquePosture,
+      customRules: options.critiqueCustomRules,
+    });
+    const basePromptText =
+      promptName === "socratic-scope-coach"
+        ? `Act as SpecPrism Co-Architect. Deal 3-4 Socratic Decision Cards across actors, v1 non-goals, failure states, and rate limits before writing code for: ${promptArgs.idea ?? "(specify idea)"}`
+        : `Compile the verified SpecPrism specification using the '${promptArgs.dialect ?? "anthropic-claude"}' dialect profile and enforce Red -> Green -> Refactor TDD.`;
+    const isPrivatePrompt = Boolean(options.actorUserId || options.critiqueCustomRules);
     return {
       status: 200,
-      cacheControl: "public, max-age=300",
+      cacheControl: isPrivatePrompt ? "private, no-store" : "public, max-age=300",
       body: {
         jsonrpc: "2.0",
         id: id ?? null,
         result: {
           description: `SpecPrism ${promptName}`,
+          critiquePosture: promptPosture,
           messages: [
             {
               role: "user",
               content: {
                 type: "text",
-                text:
-                  promptName === "socratic-scope-coach"
-                    ? `Act as SpecPrism Co-Architect. Deal 3-4 Socratic Decision Cards across actors, v1 non-goals, failure states, and rate limits before writing code for: ${promptArgs.idea ?? "(specify idea)"}`
-                    : `Compile the verified SpecPrism specification using the '${promptArgs.dialect ?? "anthropic-claude"}' dialect profile and enforce Red -> Green -> Refactor TDD.`,
+                text: `${promptPosture.directive}\n\n${basePromptText}`,
               },
             },
           ],

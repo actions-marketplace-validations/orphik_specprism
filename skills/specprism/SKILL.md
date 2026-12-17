@@ -22,6 +22,11 @@ Run this guided workflow **before writing application code** to lock a determini
 3. **Never read or echo secrets** (`.env*`, `*.pem`, `*.key`, tokens).
 4. **Accommodate All User Skill Levels**: Adapt your language to the user! If the user gives a non-technical or beginner prompt, explain every Decision Card, trade-off, and `Recommended` option in friendly, jargon-free plain English (briefly explaining what EARS `SHALL` rules and Vertical Stories do for them). If the user is a senior engineer, match their architectural precision concisely.
 5. Resolve `<SKILL_DIR>` below as the directory containing this `SKILL.md` file. All helper scripts use pure Node.js 20+ built-ins (`node "<SKILL_DIR>/scripts/..."`).
+6. **Adversarial Collaboration / Anti-Sycophancy Posture (`adversarial` Default)**: Unless the workspace or user explicitly switches `critiquePosture` to `standard` for early brainstorming, operate as a direct, skeptical engineering peer (`ADVERSARIAL PEER`, template at [`assets/colleague.md`](./assets/colleague.md)) — zero validation or cheerleading (*"Great idea"*, *"Makes sense"*), hold technical ground unless given new facts/code/math, explicitly challenge unit economics, latency, overhead, concurrency races, and failure modes with concrete evidence, and pitch one simpler or higher-leverage alternative whenever cutting scope beats adding code. To install persistent always-on workspace rules (`.agents/rules/colleague.md` with `trigger: always_on`, idempotent `CLAUDE.md` markers, and `.cursorrules` / `.mdc`) in any project:
+
+```bash
+node "<SKILL_DIR>/scripts/install-rules.mjs" --out . --posture adversarial
+```
 
 ---
 

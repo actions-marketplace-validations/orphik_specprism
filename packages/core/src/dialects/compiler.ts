@@ -1,4 +1,8 @@
 import type { DialectProfile, SpecIterationDocument } from "../schemas/index.js";
+import {
+  buildCritiquePostureMetadata,
+  type CritiquePostureOptions,
+} from "../posture/critique-posture.js";
 
 function stripAvoidedPhrases(input: string, avoidPhrases: string[]): string {
   let out = input;
@@ -12,11 +16,16 @@ function stripAvoidedPhrases(input: string, avoidPhrases: string[]): string {
 
 export function compileAgentHandoffPrompt(
   doc: SpecIterationDocument,
-  dialect: DialectProfile
+  dialect: DialectProfile,
+  postureOverride?: CritiquePostureOptions
 ): {
   prompt: string;
   appliedAnnotations: DialectProfile["coachAnnotations"];
 } {
+  const posture = buildCritiquePostureMetadata({
+    mode: postureOverride?.mode ?? doc.critiquePosture,
+    customRules: postureOverride?.customRules ?? doc.critiqueCustomRules,
+  });
   const allStories = doc.features.flatMap((f) => f.stories);
 
   const visionLines = [
@@ -64,6 +73,8 @@ export function compileAgentHandoffPrompt(
     body = [
       dialect.rules.systemFramingTemplate.trim(),
       "",
+      `<critique_posture>\n${posture.directive}\n</critique_posture>`,
+      "",
       `<scoped_vision>\n${visionLines}\n</scoped_vision>`,
       "",
       `<locked_assumptions>\n${assumptionLines}\n</locked_assumptions>`,
@@ -80,6 +91,10 @@ export function compileAgentHandoffPrompt(
     ].join("\n");
   } else if (dialect.structuralFormat === "hybrid_json_fence") {
     const compactContract = {
+      critiquePosture: {
+        mode: posture.mode,
+        directive: posture.directive,
+      },
       vision: doc.triage.scopedVisionSummary,
       nonGoals: doc.triage.explicitOutOfScopeV1,
       stories: allStories.map((s) => ({ id: s.id, title: s.title, touchpoints: s.touchpoints })),
@@ -103,6 +118,8 @@ export function compileAgentHandoffPrompt(
     body = [
       `# ${dialect.displayName}`,
       dialect.rules.systemFramingTemplate.trim(),
+      "",
+      `## Critique Posture\n${posture.directive}`,
       "",
       `## Scoped Vision & Non-Goals\n${visionLines}`,
       "",
