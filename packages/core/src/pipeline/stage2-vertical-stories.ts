@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  type CritiquePostureMode,
   type Feature,
   FeatureSchema,
   type RepoSurfaceContext,
@@ -7,6 +8,7 @@ import {
   type VerticalStory,
 } from "../schemas/index.js";
 import type { LlmProviderClient } from "../llm/provider-router.js";
+import { buildCritiquePostureDirective } from "../posture/critique-posture.js";
 import { formatRepoSurfacePromptBlock } from "../surface/repo-surface.js";
 
 const HORIZONTAL_PLACEHOLDER_PATTERNS = [
@@ -95,15 +97,20 @@ export async function runStage2VerticalStories(input: {
   triage: SocraticTriage;
   llm: LlmProviderClient;
   repoSurface?: RepoSurfaceContext;
+  critiquePosture?: CritiquePostureMode;
+  critiqueCustomRules?: string;
 }): Promise<Feature[]> {
   const validAsmIds = new Set(input.triage.lockedAssumptions.map((a) => a.id));
   const surfaceBlock = formatRepoSurfacePromptBlock(input.repoSurface);
+  const postureDirective = buildCritiquePostureDirective({
+    mode: input.critiquePosture,
+    customRules: input.critiqueCustomRules,
+  });
 
   const envelope = await input.llm.generateStructured({
     schemaName: "Stage2VerticalFeatures",
     schema: Stage2EnvelopeSchema,
-    systemPrompt:
-      "You are SpecPrism Stage 2 — Vertical-Slice Story Architect. Decompose the scoped vision and locked assumptions into 1–2 cohesive features (FEAT-01, FEAT-02) containing 3–5 total high-leverage vertical user stories (US-001..US-005 max). Keep v1 tight and actionable. NEVER create horizontal tasks like 'Set up database schema' or 'Build frontend shell'. Every US-* MUST traverse entrySurface, domainLogic, and persistenceOrExternal.",
+    systemPrompt: `You are SpecPrism Stage 2 — Vertical-Slice Story Architect. Decompose the scoped vision and locked assumptions into 1–2 cohesive features (FEAT-01, FEAT-02) containing 3–5 total high-leverage vertical user stories (US-001..US-005 max). Keep v1 tight and actionable. NEVER create horizontal tasks like 'Set up database schema' or 'Build frontend shell'. Every US-* MUST traverse entrySurface, domainLogic, and persistenceOrExternal.\n\n${postureDirective}`,
     userPrompt: `Scoped Vision: ${input.triage.scopedVisionSummary}\nActors: ${input.triage.primaryActors.join(
       ", "
     )}\nOut-of-Scope v1: ${input.triage.explicitOutOfScopeV1.join(

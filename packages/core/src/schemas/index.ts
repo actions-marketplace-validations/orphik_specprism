@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  CRITIQUE_CUSTOM_RULES_MAX_CHARS,
+  type CritiquePostureMode,
+  CritiquePostureModeSchema,
+} from "../posture/critique-posture.js";
+
+export { CritiquePostureModeSchema, type CritiquePostureMode };
 
 export const AssumptionIdSchema = z.string().regex(/^ASM-\d{3,}$/);
 export const FeatureIdSchema = z.string().regex(/^FEAT-\d{2,}$/);
@@ -256,6 +263,8 @@ export const SpecIterationDocumentSchema = z
     repoSurface: RepoSurfaceContextSchema.optional(),
     targetDialectId: z.string(),
     preferredModelId: z.string().optional(),
+    critiquePosture: CritiquePostureModeSchema.optional(),
+    critiqueCustomRules: z.string().max(CRITIQUE_CUSTOM_RULES_MAX_CHARS).optional(),
     delta: SpecDeltaSchema.optional(),
     createdAt: z.string().datetime(),
   })

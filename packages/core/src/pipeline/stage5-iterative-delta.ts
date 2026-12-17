@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   type AcceptanceCriterion,
   AcceptanceCriterionSchema,
+  type CritiquePostureMode,
   type Feature,
   ReqIdSchema,
   type RequirementDelta,
@@ -15,6 +16,7 @@ import {
   VerticalStorySchema,
 } from "../schemas/index.js";
 import type { LlmProviderClient } from "../llm/provider-router.js";
+import { buildCritiquePostureDirective } from "../posture/critique-posture.js";
 import { formatRepoSurfacePromptBlock } from "../surface/repo-surface.js";
 import { assertVerticalStorySlices } from "./stage2-vertical-stories.js";
 
@@ -424,8 +426,16 @@ export async function runStage5IterativeDelta(input: {
   userChangePrompt: string;
   llm: LlmProviderClient;
   preferredModelId?: string;
+  critiquePosture?: CritiquePostureMode;
+  critiqueCustomRules?: string;
 }): Promise<SpecIterationDocument> {
   const { previousDoc, userChangePrompt, llm } = input;
+  const effectivePosture = input.critiquePosture ?? previousDoc.critiquePosture;
+  const effectiveCustomRules = input.critiqueCustomRules ?? previousDoc.critiqueCustomRules;
+  const postureDirective = buildCritiquePostureDirective({
+    mode: effectivePosture,
+    customRules: effectiveCustomRules,
+  });
   const nextIterationNumber = previousDoc.iterationNumber + 1;
 
   const allPrevStories = previousDoc.features.flatMap((f) => f.stories);
@@ -517,8 +527,7 @@ export async function runStage5IterativeDelta(input: {
   const patch = await llm.generateStructured({
     schemaName: "Stage5IncrementalPatch",
     schema: Stage5PatchSchema,
-    systemPrompt:
-      "You are SpecPrism Stage 5 — Fast Incremental Spec & Regression Architect. Emit ONLY the incremental patch (1-2 new or modified US-* stories, 2-4 new or modified REQ-* EARS criteria, removed REQ-* IDs, and 2-4 new or modified TC-* test skeletons) needed to satisfy the user's change request. DO NOT repeat unchanged stories, criteria, or tests — omitted items are automatically preserved verbatim as Regression Shields! Follow the exact JSON field structure in the schema hint (category must be happy_path, negative_edge_case, or non_functional_guardrail; tier must be unit, api_contract, e2e_playwright, or gherkin_bdd).",
+    systemPrompt: `You are SpecPrism Stage 5 — Fast Incremental Spec & Regression Architect. Emit ONLY the incremental patch (1-2 new or modified US-* stories, 2-4 new or modified REQ-* EARS criteria, removed REQ-* IDs, and 2-4 new or modified TC-* test skeletons) needed to satisfy the user's change request. DO NOT repeat unchanged stories, criteria, or tests — omitted items are automatically preserved verbatim as Regression Shields! Follow the exact JSON field structure in the schema hint (category must be happy_path, negative_edge_case, or non_functional_guardrail; tier must be unit, api_contract, e2e_playwright, or gherkin_bdd).\n\n${postureDirective}`,
     userPrompt: `Change Request for Iteration v${nextIterationNumber}:\n"${userChangePrompt}"\n\nCompact Baseline v${previousDoc.iterationNumber} Inventory:\n${JSON.stringify(
       compactBaselineSummary,
       null,
@@ -605,6 +614,8 @@ export async function runStage5IterativeDelta(input: {
     iterationNumber: nextIterationNumber,
     stage: "stage_5_delta",
     preferredModelId: input.preferredModelId ?? previousDoc.preferredModelId,
+    critiquePosture: effectivePosture,
+    critiqueCustomRules: effectiveCustomRules,
     triage: {
       ...previousDoc.triage,
       scopedVisionSummary: patch.scopedVisionSummary,

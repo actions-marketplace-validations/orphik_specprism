@@ -1,11 +1,9 @@
 {
   "name": "specprism",
   "version": "2.0.1",
-  "description": "File-locked Kanban project boards, live AI agent build progress, spec-to-test contracts, and GitHub PR guardrails for parallel coding agents (Claude Code, Cursor, Antigravity).",
+  "description": "File-locked Kanban project boards, adversarial peer critique posture, spec-to-test contracts, and GitHub PR guardrails for parallel coding agents (Claude Code, Cursor, Antigravity).",
   "author": "orphik",
   "license": "MIT",
   "homepage": "https://spec-prism.app",
-  "repository": "https://github.com/orphik/specprism",
-  "skills": ["./skills/specprism"],
-  "mcpConfig": "./mcp_config.json"
+  "repository": "https://github.com/orphik/specprism"
 }

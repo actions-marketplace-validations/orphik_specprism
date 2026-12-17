@@ -25,6 +25,8 @@ export const users = pgTable("user", {
   teamExtraBuilderSeats: integer("team_extra_builder_seats").notNull().default(0),
   billingCustomerId: text("billing_customer_id"),
   radarOptIn: boolean("radar_opt_in").notNull().default(true),
+  critiquePosture: text("critique_posture").notNull().default("adversarial"),
+  critiqueCustomRules: text("critique_custom_rules").notNull().default(""),
   dailyFreeRunsUsed: integer("daily_free_runs_used").notNull().default(0),
   dailyQuotaResetAt: timestamp("daily_quota_reset_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

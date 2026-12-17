@@ -2,12 +2,14 @@ import { z } from "zod";
 import {
   type AcceptanceCriterion,
   AcceptanceCriterionSchema,
+  type CritiquePostureMode,
   type Feature,
   type RepoSurfaceContext,
   type SocraticTriage,
   type VerticalStory,
 } from "../schemas/index.js";
 import type { LlmProviderClient } from "../llm/provider-router.js";
+import { buildCritiquePostureDirective } from "../posture/critique-posture.js";
 import { formatRepoSurfacePromptBlock } from "../surface/repo-surface.js";
 import { STAGE3_MALICIOUS_COMPLIANCE_DIRECTIVE } from "./loophole-taxonomy.js";
 
@@ -43,7 +45,8 @@ async function generateCriteriaForStorySlice(
   triage: SocraticTriage,
   storySlice: VerticalStory[],
   llm: LlmProviderClient,
-  repoSurface?: RepoSurfaceContext
+  repoSurface?: RepoSurfaceContext,
+  postureDirective?: string
 ): Promise<AcceptanceCriterion[]> {
   const validStoryIds = new Set(storySlice.map((s) => s.id));
 
@@ -68,7 +71,7 @@ async function generateCriteriaForStorySlice(
   const envelope = await llm.generateStructured({
     schemaName: "Stage3AcceptanceCriteria",
     schema: SliceEnvelopeSchema,
-    systemPrompt: `You are SpecPrism Stage 3 — Acceptance Criteria & EARS Guardrail Co-Designer. For each vertical story (US-*) provided below, generate 2–3 high-signal acceptance criteria (REQ-001, REQ-002...) spanning happy_path, negative_edge_case, and non_functional_guardrail categories with Given/When/Then, canonical EARS ('WHEN ... THE <system> SHALL ...'), and concise QA coaching callouts.\n\n${STAGE3_MALICIOUS_COMPLIANCE_DIRECTIVE}`,
+    systemPrompt: `You are SpecPrism Stage 3 — Acceptance Criteria & EARS Guardrail Co-Designer. For each vertical story (US-*) provided below, generate 2–3 high-signal acceptance criteria (REQ-001, REQ-002...) spanning happy_path, negative_edge_case, and non_functional_guardrail categories with Given/When/Then, canonical EARS ('WHEN ... THE <system> SHALL ...'), and concise QA coaching callouts.\n\n${STAGE3_MALICIOUS_COMPLIANCE_DIRECTIVE}\n\n${postureDirective ?? buildCritiquePostureDirective()}`,
     userPrompt: `Scoped Vision: ${triage.scopedVisionSummary}\nLocked Assumptions:\n${triage.lockedAssumptions
       .map((a) => `- ${a.id}: ${a.statement}`)
       .join("\n")}\n\nVertical Stories to Cover:\n${storySlice
@@ -101,6 +104,8 @@ export async function runStage3CriteriaCoDesign(input: {
   features: Feature[];
   llm: LlmProviderClient;
   repoSurface?: RepoSurfaceContext;
+  critiquePosture?: CritiquePostureMode;
+  critiqueCustomRules?: string;
   chunkSize?: number;
   onPartialCriteria?: (
     partialCriteria: AcceptanceCriterion[],
@@ -108,6 +113,10 @@ export async function runStage3CriteriaCoDesign(input: {
     totalChunks: number
   ) => void;
 }): Promise<AcceptanceCriterion[]> {
+  const postureDirective = buildCritiquePostureDirective({
+    mode: input.critiquePosture,
+    customRules: input.critiqueCustomRules,
+  });
   const allStories = input.features.flatMap((f) => f.stories);
   const storyOrder = new Map(allStories.map((s, idx) => [s.id, idx]));
 
@@ -119,7 +128,8 @@ export async function runStage3CriteriaCoDesign(input: {
       input.triage,
       allStories,
       input.llm,
-      input.repoSurface
+      input.repoSurface,
+      postureDirective
     );
     const numbered = renumberCriteriaByStoryOrder(storyOrder, single);
     input.onPartialCriteria?.(numbered, 1, 1);
@@ -143,7 +153,8 @@ export async function runStage3CriteriaCoDesign(input: {
         input.triage,
         chunks[idx]!,
         input.llm,
-        input.repoSurface
+        input.repoSurface,
+        postureDirective
       );
       collectedByChunk[idx] = res;
       completed += 1;

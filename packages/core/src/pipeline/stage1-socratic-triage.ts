@@ -2,11 +2,13 @@ import { z } from "zod";
 import {
   type Assumption,
   ClarifyingQuestionSchema,
+  type CritiquePostureMode,
   type RepoSurfaceContext,
   type SocraticTriage,
   SocraticTriageSchema,
 } from "../schemas/index.js";
 import type { LlmProviderClient } from "../llm/provider-router.js";
+import { buildCritiquePostureDirective } from "../posture/critique-posture.js";
 import { formatRepoSurfacePromptBlock } from "../surface/repo-surface.js";
 import { STAGE1_MALICIOUS_COMPLIANCE_DIRECTIVE } from "./loophole-taxonomy.js";
 
@@ -40,13 +42,19 @@ export async function runStage1SocraticTriage(input: {
   rawPrompt: string;
   llm: LlmProviderClient;
   repoSurface?: RepoSurfaceContext;
+  critiquePosture?: CritiquePostureMode;
+  critiqueCustomRules?: string;
 }): Promise<SocraticTriage> {
   const cleanPrompt = input.rawPrompt.trim();
   const surfaceBlock = formatRepoSurfacePromptBlock(input.repoSurface);
+  const postureDirective = buildCritiquePostureDirective({
+    mode: input.critiquePosture,
+    customRules: input.critiqueCustomRules,
+  });
   const result = await input.llm.generateStructured({
     schemaName: "Stage1SocraticTriage",
     schema: Stage1LlmOutputSchema,
-    systemPrompt: `You are SpecPrism Stage 1 — a principal product & QA co-architect. Analyze rough software prompts, expose hidden ambiguity forks, propose explicit v1 non-goals to prevent scope creep, and ask 3 to 4 sharp multiple-choice clarifying questions covering actors, out-of-scope boundaries, failure recovery, and security/rate-limits.\n\n${STAGE1_MALICIOUS_COMPLIANCE_DIRECTIVE}`,
+    systemPrompt: `You are SpecPrism Stage 1 — a principal product & QA co-architect. Analyze rough software prompts, expose hidden ambiguity forks, propose explicit v1 non-goals to prevent scope creep, and ask 3 to 4 sharp multiple-choice clarifying questions covering actors, out-of-scope boundaries, failure recovery, and security/rate-limits.\n\n${STAGE1_MALICIOUS_COMPLIANCE_DIRECTIVE}\n\n${postureDirective}`,
     userPrompt: `Analyze this raw product idea and generate Stage 1 Socratic Triage:\n\n"${cleanPrompt}"\n\nSet rawPrompt to the exact input above and leave lockedAssumptions as [].${surfaceBlock}`,
     jsonStructureHint: STAGE1_JSON_HINT,
   });

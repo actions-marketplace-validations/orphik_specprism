@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   type AcceptanceCriterion,
+  type CritiquePostureMode,
   type Feature,
   type RepoSurfaceContext,
   type SocraticTriage,
@@ -8,6 +9,7 @@ import {
   TestCaseSchema,
 } from "../schemas/index.js";
 import type { LlmProviderClient } from "../llm/provider-router.js";
+import { buildCritiquePostureDirective } from "../posture/critique-posture.js";
 import { formatRepoSurfacePromptBlock } from "../surface/repo-surface.js";
 
 const STAGE4_JSON_HINT = `{
@@ -29,7 +31,8 @@ async function generateTestCasesForCriteriaBatch(
   triage: SocraticTriage,
   batchCriteria: AcceptanceCriterion[],
   llm: LlmProviderClient,
-  repoSurface?: RepoSurfaceContext
+  repoSurface?: RepoSurfaceContext,
+  postureDirective?: string
 ): Promise<TestCase[]> {
   const validReqIds = new Set(batchCriteria.map((c) => c.id));
 
@@ -68,8 +71,7 @@ async function generateTestCasesForCriteriaBatch(
   const envelope = await llm.generateStructured({
     schemaName: "Stage4TraceableTests",
     schema: BatchEnvelopeSchema,
-    systemPrompt:
-      "You are SpecPrism Stage 4 — Principal QA Architect ('Know What to Test'). Map EVERY acceptance criterion (REQ-*) listed below to one or more stable test cases (TC-001, TC-002...) at the right verification tier (unit, api_contract, e2e_playwright, or gherkin_bdd). Zero orphan REQ-* IDs are permitted. Emit clean, idiomatic Vitest or Playwright TypeScript skeletons in skeletonCode.",
+    systemPrompt: `You are SpecPrism Stage 4 — Principal QA Architect ('Know What to Test'). Map EVERY acceptance criterion (REQ-*) listed below to one or more stable test cases (TC-001, TC-002...) at the right verification tier (unit, api_contract, e2e_playwright, or gherkin_bdd). Zero orphan REQ-* IDs are permitted. Emit clean, idiomatic Vitest or Playwright TypeScript skeletons in skeletonCode.\n\n${postureDirective ?? buildCritiquePostureDirective()}`,
     userPrompt: `Scoped Vision: ${triage.scopedVisionSummary}\n\nAcceptance Criteria Requiring 100% TC-* Coverage:\n${batchCriteria
       .map((c) => `- ${c.id} [${c.storyId} | ${c.category}] ${c.title}: ${c.ears.rendered}`)
       .join("\n")}${formatRepoSurfacePromptBlock(repoSurface)}`,
@@ -93,6 +95,8 @@ export async function runStage4TestBlueprint(input: {
   criteria: AcceptanceCriterion[];
   llm: LlmProviderClient;
   repoSurface?: RepoSurfaceContext;
+  critiquePosture?: CritiquePostureMode;
+  critiqueCustomRules?: string;
   chunkSize?: number;
   onPartialTestCases?: (
     partialTests: TestCase[],
@@ -100,6 +104,10 @@ export async function runStage4TestBlueprint(input: {
     totalBatches: number
   ) => void;
 }): Promise<TestCase[]> {
+  const postureDirective = buildCritiquePostureDirective({
+    mode: input.critiquePosture,
+    customRules: input.critiqueCustomRules,
+  });
   const uniqueStoryIds = [...new Set(input.criteria.map((c) => c.storyId))];
   const effectiveStoryChunk =
     input.chunkSize ??
@@ -110,7 +118,8 @@ export async function runStage4TestBlueprint(input: {
       input.triage,
       input.criteria,
       input.llm,
-      input.repoSurface
+      input.repoSurface,
+      postureDirective
     );
     const numbered = renumberTestCases([single]);
     input.onPartialTestCases?.(numbered, 1, 1);
@@ -138,7 +147,8 @@ export async function runStage4TestBlueprint(input: {
         input.triage,
         criteriaBatches[idx]!,
         input.llm,
-        input.repoSurface
+        input.repoSurface,
+        postureDirective
       );
       resultsByBatch[idx] = res;
       completed += 1;
