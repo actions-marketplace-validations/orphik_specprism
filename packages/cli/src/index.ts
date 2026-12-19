@@ -13,6 +13,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  appendOrUpdateInvariant,
   applyInlineSpecEdit,
   applyRedTeamHardeningPatches,
   assertVerticalStorySlices,
@@ -23,25 +24,38 @@ import {
   compileIssueTrackerBacklog,
   compileUatRepairPrompt,
   computeDeterministicSpecDelta,
+  createLlmProviderClient,
   exportSpecBundleFiles,
   formatDiffAuditMarkdown,
+  formatBootstrapCharterMarkdown,
+  formatGateReportMarkdown,
   formatMcpGradeMarkdown,
   formatMutationSanityMarkdown,
+  formatRefractionMarkdown,
   generateCiSpecDriftReport,
   gradeMcpServerCompliance,
+  type GuardrailPresetId,
+  GuardrailPresetIdSchema,
   importExternalMarkdownSpec,
   ingestUatReport,
+  type InvariantsFile,
+  InvariantsFileSchema,
+  type LlmProviderClient,
   MCP_PROTOCOL_VERSION,
   type McpComplianceSnapshot,
   normalizeCritiquePostureMode,
   normalizePushedSurfaceJson,
+  parseInvariantsYaml,
   probeRemoteMcpServerSsrfSafe,
   redTeamSpecAdversarially,
+  refractIdeaToInvariants,
   renderAntigravityColleagueRuleMarkdown,
   renderCursorCritiqueRuleMarkdown,
   reverseExtractBrownfieldSpec,
+  runSpecPrismGate,
   runTargetedMutationSanity,
   sanitizeCritiqueCustomRules,
+  serializeInvariantsYaml,
   SPECPRISM_CORE_VERSION,
   type SpecIterationDocument,
   SpecIterationDocumentSchema,
@@ -59,6 +73,8 @@ export function formatCliHelp(): string {
     "",
     "Usage:",
     "  specprism init [--posture adversarial|standard]   Create .specprism/ + .agents/rules/colleague.md, CLAUDE.md, .cursorrules",
+    "  specprism refract \"<idea>\" [--out <yaml>]         Refract idea -> 3 forks, scope cuts & .specprism/invariants.yaml",
+    "  specprism gate [--base main] [--diff p] [--pr u]  3-layer PR gate: invariants, fake-test forensics, mutation & audit",
     "  specprism validate <path-to-spec.json>            Validate vertical slices & REQ-to-TC coverage",
     "  specprism audit-diff [spec.json] [patch.diff]     Audit git diff vs Regression Shields, route-touch & slop",
     "  specprism mutate-check <spec.json> <src> --test-cmd \"...\"  Run targeted SHALL fault-injection sanity",
@@ -296,28 +312,6 @@ export function runCli(argv: string[]): number {
     void runStdioMcpServer({
       critiquePosture: localPosture,
       critiqueCustomRules: localCustomRules,
-      async listUserSpecs() {
-        if (!existsSync(localSpecPath)) return [];
-        const parsed = SpecIterationDocumentSchema.safeParse(
-          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
-        );
-        return parsed.success
-          ? [
-              {
-                id: parsed.data.projectId,
-                title: parsed.data.triage.projectTitle || "Local Workspace Spec",
-                stage: parsed.data.stage,
-              },
-            ]
-          : [];
-      },
-      async loadSpecById(id) {
-        if (!existsSync(localSpecPath)) return null;
-        const parsed = SpecIterationDocumentSchema.safeParse(
-          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
-        );
-        return parsed.success && parsed.data.projectId === id ? parsed.data : null;
-      },
     });
     return 0;
   }
@@ -1249,38 +1243,82 @@ export async function planAndExecuteStoryWorktree(params: {
   };
 }
 
+function resolveCliLlmClient(explicitModel?: string): LlmProviderClient | undefined {
+  const modelId = explicitModel?.trim() || process.env.SPECPRISM_MODEL?.trim() || "";
+  if (!modelId) {
+    return undefined;
+  }
+  if (process.env.OPENROUTER_API_KEY?.trim()) {
+    return createLlmProviderClient({
+      provider: "openrouter",
+      apiKey: process.env.OPENROUTER_API_KEY.trim(),
+      modelId,
+    });
+  }
+  if (process.env.ANTHROPIC_API_KEY?.trim()) {
+    return createLlmProviderClient({
+      provider: "anthropic",
+      apiKey: process.env.ANTHROPIC_API_KEY.trim(),
+      modelId,
+    });
+  }
+  if (process.env.OPENAI_API_KEY?.trim()) {
+    return createLlmProviderClient({
+      provider: "openai",
+      apiKey: process.env.OPENAI_API_KEY.trim(),
+      modelId,
+    });
+  }
+  if (process.env.GOOGLE_API_KEY?.trim()) {
+    return createLlmProviderClient({
+      provider: "google",
+      apiKey: process.env.GOOGLE_API_KEY.trim(),
+      modelId,
+    });
+  }
+  return undefined;
+}
+
+async function fetchPublicGitHubPrDiff(rawPrUrl: string): Promise<string> {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawPrUrl.trim());
+  } catch {
+    throw new Error(`Invalid GitHub PR URL: ${rawPrUrl}`);
+  }
+  if (parsedUrl.protocol !== "https:" || parsedUrl.hostname !== "github.com") {
+    throw new Error("Only https://github.com/<owner>/<repo>/pull/<number> URLs are allowed.");
+  }
+  const match = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)\/?$/.exec(
+    parsedUrl.pathname
+  );
+  if (!match) {
+    throw new Error("URL must match https://github.com/<owner>/<repo>/pull/<number>.");
+  }
+  const [, owner, repo, prNumber] = match;
+  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`;
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github.v3.diff",
+    "User-Agent": "specprism-cli",
+  };
+  if (process.env.GITHUB_TOKEN?.trim()) {
+    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN.trim()}`;
+  }
+  const res = await fetch(apiUrl, {
+    headers,
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) {
+    throw new Error(`GitHub API returned HTTP ${res.status} fetching PR #${prNumber}.`);
+  }
+  return await res.text();
+}
+
 export async function runCliAsync(argv: string[]): Promise<number> {
   const [cmd] = argv;
 
   if (cmd === "mcp") {
-    const localSpecPath =
-      [".specprism/spec.json", "specprism/spec.json"]
-        .map((c) => resolve(process.cwd(), c))
-        .find((p) => existsSync(p)) ?? resolve(process.cwd(), ".specprism/spec.json");
-    await runStdioMcpServer({
-      async listUserSpecs() {
-        if (!existsSync(localSpecPath)) return [];
-        const parsed = SpecIterationDocumentSchema.safeParse(
-          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
-        );
-        return parsed.success
-          ? [
-              {
-                id: parsed.data.projectId,
-                title: parsed.data.triage.projectTitle || "Local Workspace Spec",
-                stage: parsed.data.stage,
-              },
-            ]
-          : [];
-      },
-      async loadSpecById(id) {
-        if (!existsSync(localSpecPath)) return null;
-        const parsed = SpecIterationDocumentSchema.safeParse(
-          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
-        );
-        return parsed.success && parsed.data.projectId === id ? parsed.data : null;
-      },
-    });
+    await runStdioMcpServer({});
     return 0;
   }
 
@@ -1430,6 +1468,228 @@ export async function runCliAsync(argv: string[]): Promise<number> {
       console.error(
         `[specprism:redteam] ${err instanceof Error ? err.message : "Red-Team audit failed."}`
       );
+      return 1;
+    }
+  }
+
+  if (cmd === "refract") {
+    let ideaParts: string[] = [];
+    let outRel = "";
+    let charterOutRel = "";
+    let projectName: string | undefined;
+    let modelId: string | undefined;
+    let posture: "adversarial" | "standard" = "adversarial";
+    let noLlm = false;
+    let writeYes = false;
+    let asJson = false;
+    const guardrailPresets: GuardrailPresetId[] = [];
+    const customGuardrails: string[] = [];
+
+    for (let i = 1; i < argv.length; i += 1) {
+      const tok = argv[i]!;
+      if (tok === "--out" && argv[i + 1]) outRel = argv[++i]!;
+      else if (tok === "--charter-out" && argv[i + 1]) charterOutRel = argv[++i]!;
+      else if (tok === "--project" && argv[i + 1]) projectName = argv[++i]!;
+      else if (tok === "--model" && argv[i + 1]) modelId = argv[++i]!;
+      else if (tok === "--preset" && argv[i + 1]) {
+        const parsedPreset = GuardrailPresetIdSchema.safeParse(argv[++i]!);
+        if (!parsedPreset.success) {
+          console.error(
+            `[specprism:refract] Invalid --preset value. Allowed: ${GuardrailPresetIdSchema.options.join(", ")}`
+          );
+          return 1;
+        }
+        guardrailPresets.push(parsedPreset.data);
+      } else if (tok === "--guardrail" && argv[i + 1]) {
+        customGuardrails.push(argv[++i]!);
+      } else if (tok === "--posture" && argv[i + 1]) {
+        posture = normalizeCritiquePostureMode(argv[++i]!);
+      } else if (tok === "--no-llm") noLlm = true;
+      else if (tok === "--yes") writeYes = true;
+      else if (tok === "--json") asJson = true;
+      else if (!tok.startsWith("--")) ideaParts.push(tok);
+    }
+
+    const ideaPrompt = ideaParts.join(" ").trim();
+    if (!ideaPrompt) {
+      console.error(
+        'Usage: specprism refract "<idea prompt>" [--project <name>] [--preset <id>] [--guardrail "<rule>"] [--out .specprism/invariants.yaml] [--charter-out BOOTSTRAP_CHARTER.md] [--posture adversarial|standard] [--model <id>] [--no-llm] [--yes] [--json]'
+      );
+      return 1;
+    }
+
+    try {
+      const targetOut = outRel || (writeYes ? ".specprism/invariants.yaml" : "");
+      const absOut = targetOut ? resolve(process.cwd(), targetOut) : "";
+      let existingInvariants: InvariantsFile | undefined;
+      if (absOut && existsSync(absOut)) {
+        existingInvariants = parseInvariantsYaml(readFileSync(absOut, "utf8"));
+      }
+
+      const llm = noLlm ? undefined : resolveCliLlmClient(modelId);
+      const result = await refractIdeaToInvariants({
+        ideaPrompt,
+        projectName,
+        existingInvariants,
+        guardrailPresets,
+        customGuardrails,
+        llm,
+        posture,
+      });
+
+      let nextFile: InvariantsFile = existingInvariants
+        ? existingInvariants
+        : InvariantsFileSchema.parse({
+            version: 1,
+            project: result.projectName,
+            posture,
+            max_pr_findings: 3,
+            invariants: [],
+          });
+      for (const inv of result.starterInvariants) {
+        nextFile = appendOrUpdateInvariant(nextFile, inv);
+      }
+      const renderedYaml = serializeInvariantsYaml(nextFile);
+
+      if (absOut && (writeYes || outRel)) {
+        mkdirSync(dirname(absOut), { recursive: true });
+        writeFileSync(absOut, renderedYaml, "utf8");
+      }
+      if (charterOutRel) {
+        const absCharter = resolve(process.cwd(), charterOutRel);
+        mkdirSync(dirname(absCharter), { recursive: true });
+        writeFileSync(
+          absCharter,
+          formatBootstrapCharterMarkdown(result, renderedYaml) + "\n",
+          "utf8"
+        );
+      }
+
+      if (asJson) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        console.log(formatRefractionMarkdown(result));
+        if (absOut && (writeYes || outRel)) {
+          console.log(`\n[specprism:refract] Wrote invariants -> ${absOut}`);
+        }
+        if (charterOutRel) {
+          console.log(
+            `[specprism:refract] Wrote charter -> ${resolve(process.cwd(), charterOutRel)}`
+          );
+        }
+      }
+      return 0;
+    } catch (err) {
+      console.error(
+        `[specprism:refract] ${err instanceof Error ? err.message : "Refract failed."}`
+      );
+      return 1;
+    }
+  }
+
+  if (cmd === "gate") {
+    let baseRef = "main";
+    let diffRel = "";
+    let prUrl = "";
+    let invRel = "";
+    let testCmd = "";
+    let modelId: string | undefined;
+    let mutate = false;
+    let noLlm = false;
+    let format: "markdown" | "json" | "github-comment" = "markdown";
+
+    for (let i = 1; i < argv.length; i += 1) {
+      const tok = argv[i]!;
+      if (tok === "--base" && argv[i + 1]) baseRef = argv[++i]!;
+      else if (tok === "--diff" && argv[i + 1]) diffRel = argv[++i]!;
+      else if (tok === "--pr" && argv[i + 1]) prUrl = argv[++i]!;
+      else if (tok === "--invariants" && argv[i + 1]) invRel = argv[++i]!;
+      else if (tok === "--test-cmd" && argv[i + 1]) testCmd = argv[++i]!;
+      else if (tok === "--model" && argv[i + 1]) modelId = argv[++i]!;
+      else if (tok === "--mutate") mutate = true;
+      else if (tok === "--no-llm") noLlm = true;
+      else if (tok === "--format" && argv[i + 1]) {
+        const f = argv[++i]!.toLowerCase();
+        if (f === "json" || f === "markdown" || f === "github-comment") format = f;
+      }
+    }
+
+    try {
+      let gitDiff = "";
+      if (prUrl) {
+        gitDiff = await fetchPublicGitHubPrDiff(prUrl);
+      } else if (diffRel) {
+        const diffPath = resolve(process.cwd(), diffRel);
+        if (!existsSync(diffPath)) {
+          console.error(`[specprism:gate] Diff file not found: ${diffPath}`);
+          return 1;
+        }
+        gitDiff = readFileSync(diffPath, "utf8");
+      } else {
+        try {
+          gitDiff = execFileSync("git", ["diff", `${baseRef}...HEAD`], {
+            cwd: process.cwd(),
+            encoding: "utf8",
+            maxBuffer: 10 * 1024 * 1024,
+          });
+        } catch {
+          gitDiff = "";
+        }
+        if (!gitDiff.trim()) {
+          try {
+            gitDiff = execFileSync("git", ["diff", "HEAD"], {
+              cwd: process.cwd(),
+              encoding: "utf8",
+              maxBuffer: 10 * 1024 * 1024,
+            });
+          } catch {
+            gitDiff = execFileSync("git", ["diff"], {
+              cwd: process.cwd(),
+              encoding: "utf8",
+              maxBuffer: 10 * 1024 * 1024,
+            });
+          }
+        }
+      }
+
+      const defaultInvPath = resolve(process.cwd(), ".specprism/invariants.yaml");
+      const chosenInvPath = invRel ? resolve(process.cwd(), invRel) : defaultInvPath;
+      let invariants: InvariantsFile | undefined;
+      if (existsSync(chosenInvPath)) {
+        invariants = parseInvariantsYaml(readFileSync(chosenInvPath, "utf8"));
+      } else if (invRel) {
+        console.error(`[specprism:gate] Invariants file not found: ${chosenInvPath}`);
+        return 1;
+      }
+
+      const llm = noLlm ? undefined : resolveCliLlmClient(modelId);
+      const report = await runSpecPrismGate({
+        gitDiff,
+        invariants,
+        llm,
+        mutate:
+          mutate && testCmd.trim()
+            ? {
+                cwd: process.cwd(),
+                testCommand: testCmd.trim(),
+                maxMutants: 5,
+                timeoutMs: 15_000,
+              }
+            : undefined,
+      });
+
+      if (format === "json") {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        const md = formatGateReportMarkdown(report);
+        console.log(md);
+        if (process.env.GITHUB_STEP_SUMMARY) {
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n", "utf8");
+        }
+      }
+      return report.verdict === "BLOCK" ? 1 : 0;
+    } catch (err) {
+      console.error(`[specprism:gate] ${err instanceof Error ? err.message : "Gate failed."}`);
       return 1;
     }
   }

@@ -1,6 +1,6 @@
 {
   "name": "specprism",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "File-locked Kanban project boards, adversarial peer critique posture, spec-to-test contracts, and GitHub PR guardrails for parallel coding agents (Claude Code, Cursor, Antigravity).",
   "author": "orphik",
   "license": "MIT",

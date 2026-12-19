@@ -102,7 +102,7 @@ function buildSampleSpecJson() {
 
 describe("specprism CLI", () => {
   it("prints v2.0.x banner, audit-diff, mutate-check, import, adopt, redteam, audit-mcp, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
-    expect(formatCliBanner()).toContain("2.0.1");
+    expect(formatCliBanner()).toContain("3.0.2");
     expect(formatCliBanner()).toContain("2026-07-28");
     expect(formatCliHelp()).toContain("specprism audit-diff");
     expect(formatCliHelp()).toContain("specprism mutate-check");
@@ -408,6 +408,90 @@ describe("specprism CLI", () => {
       };
       expect(hardened.iterationNumber).toBe(2);
       expect(hardened.criteria.length).toBeGreaterThan(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("[TC-151] runs specprism refract --no-llm and specprism gate --diff --invariants --no-llm with exact exit codes and JSON output", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "specprism-v3-cli-"));
+    try {
+      const invPath = join(dir, ".specprism", "invariants.yaml");
+      expect(
+        await runCliAsync([
+          "refract",
+          "Build a Kalshi perps margin adapter with settled funds sizing",
+          "--project",
+          "deltaveris-perps",
+          "--out",
+          invPath,
+          "--no-llm",
+          "--yes",
+          "--json",
+        ])
+      ).toBe(0);
+      expect(readFileSync(invPath, "utf8")).toContain("deltaveris-perps");
+      expect(readFileSync(invPath, "utf8")).toContain("INV-001");
+
+      const cleanPatch = join(dir, "clean.diff");
+      writeFileSync(
+        cleanPatch,
+        [
+          "diff --git a/src/ui/title.ts b/src/ui/title.ts",
+          "--- a/src/ui/title.ts",
+          "+++ b/src/ui/title.ts",
+          "@@ -1,1 +1,2 @@",
+          "+export const TITLE = 'Perps';",
+        ].join("\n"),
+        "utf8"
+      );
+      expect(
+        await runCliAsync([
+          "gate",
+          "--diff",
+          cleanPatch,
+          "--invariants",
+          invPath,
+          "--no-llm",
+          "--format",
+          "json",
+        ])
+      ).toBe(0);
+
+      const badPatch = join(dir, "bad.diff");
+      writeFileSync(
+        badPatch,
+        [
+          "diff --git a/src/execution/orders.ts b/src/execution/orders.ts",
+          "--- a/src/execution/orders.ts",
+          "+++ b/src/execution/orders.ts",
+          "@@ -1,1 +1,2 @@",
+          "+try { submit(); } catch {}",
+        ].join("\n"),
+        "utf8"
+      );
+      expect(
+        await runCliAsync([
+          "gate",
+          "--diff",
+          badPatch,
+          "--invariants",
+          invPath,
+          "--no-llm",
+          "--format",
+          "markdown",
+        ])
+      ).toBe(1);
+
+      // SSRF guard rejects non-GitHub --pr URLs
+      expect(
+        await runCliAsync([
+          "gate",
+          "--pr",
+          "http://127.0.0.1:8080/internal/secret",
+          "--no-llm",
+        ])
+      ).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

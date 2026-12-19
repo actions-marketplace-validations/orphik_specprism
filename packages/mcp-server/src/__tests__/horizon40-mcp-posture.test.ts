@@ -1,204 +1,63 @@
 import { describe, expect, it } from "vitest";
-import { countDirectiveWords, SpecIterationDocumentSchema } from "@specprism/core";
-import { dispatchStatelessMcpRpc } from "../index.js";
+import { countDirectiveWords } from "@specprism/core";
+import { dispatchStatelessMcpJsonRpc } from "../index.js";
 
-describe("Horizon 40 — Stateless 12-Tool MCP Selective Critique Posture Injection", () => {
-  it("keeps strictly 12 MCP tools, injects <150-word critiquePosture on Stage 1/2/prompts decision boundaries, and preserves valid JSON without bloating report_progress on specprism_board", async () => {
-    const toolsList = await dispatchStatelessMcpRpc({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/list",
-    });
-    const tools = ((toolsList.body.result as { tools: unknown[] }).tools ?? []);
-    expect(tools).toHaveLength(12);
-
-    // 1. Stage 01 Socratic Triage injects adversarial posture by default (< 150 words)
-    const triageRes = await dispatchStatelessMcpRpc(
-      {
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/call",
-        params: {
-          name: "specprism_triage_idea",
-          arguments: {
-            ideaPrompt: "Build a multi-region Kafka microservice for a 20-user internal admin form",
-          },
-        },
-      },
+describe("Horizon 40 — 3-Tool MCP Critique Posture Injection", () => {
+  it("injects concise <150-word adversarial peer posture on initialize, prompts/get, and specprism_refract", async () => {
+    const initRes = await dispatchStatelessMcpJsonRpc(
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2026-07-28" } },
       {
         actorUserId: "usr_1",
         critiquePosture: "adversarial",
-        critiqueCustomRules: "Reject distributed queues below 1,000 req/sec; cap infra at $25/mo.",
+        critiqueCustomRules: "Cap infra at $25/mo.",
       }
     );
-    expect(triageRes.status).toBe(200);
-    const triageResult = triageRes.body.result as {
-      critiquePosture?: { mode: string; directive: string; wordCount: number };
-      content: Array<{ text: string }>;
+    expect(initRes.status).toBe(200);
+    const initJson = (await initRes.json()) as {
+      result: {
+        serverInfo: { version: string };
+        _meta: { critiquePosture: { mode: string; directive: string } };
+      };
     };
-    expect(triageResult.critiquePosture?.mode).toBe("adversarial");
-    expect(triageResult.critiquePosture?.directive).toContain("ADVERSARIAL PEER");
-    expect(triageResult.critiquePosture?.directive).toContain("$25/mo");
-    expect(countDirectiveWords(triageResult.critiquePosture?.directive ?? "")).toBeLessThan(150);
-    expect(triageResult.content[0]?.text).toContain("ADVERSARIAL PEER");
+    expect(initJson.result.serverInfo.version).toBe("3.0.2");
+    expect(initJson.result._meta.critiquePosture.mode).toBe("adversarial");
+    expect(initJson.result._meta.critiquePosture.directive).toContain("$25/mo");
+    expect(countDirectiveWords(initJson.result._meta.critiquePosture.directive)).toBeLessThan(150);
 
-    // 2. Stage 02+ Dialect Compile injects posture into compiled handoff
-    const sampleDoc = SpecIterationDocumentSchema.parse({
-      projectId: "22222222-3333-4444-8555-666666666666",
-      iterationNumber: 1,
-      stage: "stage_2_stories",
-      triage: {
-        projectTitle: "Admin Form",
-        rawPrompt: "Build an internal admin form",
-        scopedVisionSummary: "CRUD admin form backed by Postgres.",
-        primaryActors: ["Ops Admin"],
-        explicitOutOfScopeV1: ["Kafka"],
-        questions: [],
-        lockedAssumptions: [],
+    const promptRes = await dispatchStatelessMcpJsonRpc(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "prompts/get",
+        params: { name: "refract_before_code", arguments: { ideaPrompt: "Build webhook relay" } },
       },
-      features: [
-        {
-          id: "FEAT-01",
-          title: "Admin Form",
-          outcomeSummary: "Save admin settings",
-          stories: [
-            {
-              id: "US-001",
-              featureId: "FEAT-01",
-              sliceOrder: 1,
-              title: "Save admin config",
-              asA: "Ops Admin",
-              iWant: "save config",
-              soThat: "ops settings persist",
-              independentDemoProof: "POST /config saves row",
-              touchpoints: {
-                entrySurface: "POST /api/config",
-                domainLogic: "src/config.ts",
-                persistenceOrExternal: "PostgreSQL configs",
-              },
-              linkedAssumptionIds: [],
-            },
-          ],
-        },
-      ],
-      criteria: [],
-      testCases: [],
-      recommendedMcps: [],
-      targetDialectId: "openai-gpt-reasoning",
-      createdAt: new Date().toISOString(),
-    });
+      { critiquePosture: "standard" }
+    );
+    expect(promptRes.status).toBe(200);
+    const promptJson = (await promptRes.json()) as {
+      result: { messages: Array<{ content: { text: string } }> };
+    };
+    expect(promptJson.result.messages[0]?.content.text).toContain("STANDARD COLLABORATIVE");
 
-    const compileRes = await dispatchStatelessMcpRpc(
+    const refRes = await dispatchStatelessMcpJsonRpc(
       {
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
         params: {
-          name: "specprism_compile_dialect",
-          arguments: { spec: sampleDoc, dialectId: "openai-gpt-reasoning" },
+          name: "specprism_refract",
+          arguments: { ideaPrompt: "Build an API gateway with rate limiting", enableLlm: false },
         },
       },
-      {
-        actorUserId: "usr_1",
-        critiquePosture: "standard",
-      }
+      { critiquePosture: "adversarial", critiqueCustomRules: "Single Postgres DB only." }
     );
-    const compileResult = compileRes.body.result as {
-      critiquePosture?: { mode: string; directive: string };
-      prompt: string;
+    const refJson = (await refRes.json()) as {
+      result: {
+        content: Array<{ text: string }>;
+        structuredContent: { critiquePosture: { mode: string; directive: string } };
+      };
     };
-    expect(compileResult.critiquePosture?.mode).toBe("standard");
-    expect(compileResult.prompt).toContain("STANDARD COLLABORATIVE");
-
-    // 3. prompts/get includes posture and sets private, no-store when actorUserId is present
-    const promptRes = await dispatchStatelessMcpRpc(
-      {
-        jsonrpc: "2.0",
-        id: 4,
-        method: "prompts/get",
-        params: {
-          name: "socratic-scope-coach",
-          arguments: { idea: "Add realtime websocket sync" },
-        },
-      },
-      {
-        actorUserId: "usr_1",
-        critiquePosture: "adversarial",
-        critiqueCustomRules: "Private tenant rule: HIPAA BAA required.",
-      }
-    );
-    expect(promptRes.cacheControl).toContain("no-store");
-    const promptMsg = (
-      promptRes.body.result as { messages: Array<{ content: { text: string } }> }
-    ).messages[0]?.content.text;
-    expect(promptMsg).toContain("ADVERSARIAL PEER");
-    expect(promptMsg).toContain("HIPAA BAA");
-
-    // 4. specprism_board attaches structured JSON critiquePosture ONLY on get_overview / get_contract / reconcile_delta
-    const contractRes = await dispatchStatelessMcpRpc(
-      {
-        jsonrpc: "2.0",
-        id: 5,
-        method: "tools/call",
-        params: {
-          name: "specprism_board",
-          arguments: { action: "get_contract", workspaceSlug: "acme-core", cardCode: "US-001" },
-        },
-      },
-      {
-        actorUserId: "usr_1",
-        async resolveWorkspaceCritiquePosture() {
-          return { mode: "adversarial", customRules: "Zero N+1 queries." };
-        },
-        async executeBoardAction() {
-          return { code: "US-001", status: "in_progress" };
-        },
-      }
-    );
-    const contractResult = contractRes.body.result as {
-      critiquePosture?: { mode: string; directive: string };
-      content: Array<{ text: string }>;
-    };
-    expect(contractResult.critiquePosture?.mode).toBe("adversarial");
-    // MUST remain 100% valid JSON in content[0].text!
-    const parsedContractText = JSON.parse(contractResult.content[0]!.text) as {
-      code: string;
-      critiquePosture?: { mode: string; directive: string };
-    };
-    expect(parsedContractText.code).toBe("US-001");
-    expect(parsedContractText.critiquePosture?.directive).toContain("Zero N+1 queries.");
-
-    // High-frequency plumbing action (report_progress) MUST NOT inject critiquePosture bloat!
-    const progressRes = await dispatchStatelessMcpRpc(
-      {
-        jsonrpc: "2.0",
-        id: 6,
-        method: "tools/call",
-        params: {
-          name: "specprism_board",
-          arguments: {
-            action: "report_progress",
-            workspaceSlug: "acme-core",
-            cardCode: "US-001",
-            progressPhase: "implementing",
-            summary: "Updated route handler",
-          },
-        },
-      },
-      {
-        actorUserId: "usr_1",
-        async resolveWorkspaceCritiquePosture() {
-          return { mode: "adversarial", customRules: "Zero N+1 queries." };
-        },
-        async executeBoardAction() {
-          return { reported: true, code: "US-001", status: "in_progress" };
-        },
-      }
-    );
-    const progressText = (progressRes.body.result as { content: Array<{ text: string }> })
-      .content[0]!.text;
-    const parsedProgress = JSON.parse(progressText) as Record<string, unknown>;
-    expect(parsedProgress.reported).toBe(true);
-    expect(parsedProgress.critiquePosture).toBeUndefined();
+    expect(refJson.result.structuredContent.critiquePosture.mode).toBe("adversarial");
+    expect(refJson.result.content[0]?.text).toContain("Single Postgres DB only.");
   });
 });
