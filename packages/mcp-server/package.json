@@ -1,8 +1,8 @@
 {
   "name": "@specprism/mcp-server",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "mcpName": "io.github.orphik/specprism",
-  "description": "SpecPrism MCP Server — File-locked Kanban project boards, live agent progress, spec-to-test contracts & GitHub PR guardrails for Claude Code, Cursor & Antigravity.",
+  "description": "SpecPrism MCP Server v3 — 3-tool stateless MCP server (specprism_refract, specprism_gate, specprism_lock_invariant) for adversarial PR & invariant gating.",
   "license": "MIT",
   "homepage": "https://spec-prism.app",
   "repository": {

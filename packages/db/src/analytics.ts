@@ -166,6 +166,31 @@ export interface ImprovementSignal {
   recommendation: string;
 }
 
+export interface AdminV3ActivityOverview {
+  gateRunsTotal: number;
+  gatePassCount: number;
+  gateWarnCount: number;
+  gateBlockCount: number;
+  gateBlockRatePct: number;
+  gateLayer1OnlyCount: number;
+  gateLayer3Count: number;
+  gateLayer3SkippedCount: number;
+  gateGithubPrCount: number;
+  gateRawDiffCount: number;
+  gateAvgDurationMs: number | null;
+  topFindingCategories: Array<{ category: string; count: number }>;
+  refractRunsTotal: number;
+  refractAdversarialCount: number;
+  refractStandardCount: number;
+  refractWithPresetsCount: number;
+  refractWithCustomGuardrailsCount: number;
+  charterCopies: number;
+  yamlCopies: number;
+  yamlDownloads: number;
+  actionCopies: number;
+  mcpToolBreakdown: Array<{ tool: string; calls: number; errors: number }>;
+}
+
 export interface PlatformAnalyticsSnapshot {
   windowDays: number;
   generatedAt: string;
@@ -274,6 +299,7 @@ export interface PlatformAnalyticsSnapshot {
   plansAndRevenue: AdminPlansAndRevenueOverview;
   errorAndFriction: AdminErrorAndFrictionOverview;
   v2GrowthSurfaces: AdminV2GrowthSurfaces;
+  v3Activity: AdminV3ActivityOverview;
 }
 
 const STAGE_RANK: Record<string, number> = {
@@ -774,6 +800,127 @@ export async function computePlatformAnalyticsSnapshot(
     };
   });
 
+  // Compute SpecPrism v3 Activity Rollup (PR Gate, Refract, Copies & MCP Tool Breakdown)
+  let gateRunsTotal = 0;
+  let gatePassCount = 0;
+  let gateWarnCount = 0;
+  let gateBlockCount = 0;
+  let gateLayer1OnlyCount = 0;
+  let gateLayer3Count = 0;
+  let gateLayer3SkippedCount = 0;
+  let gateGithubPrCount = 0;
+  let gateRawDiffCount = 0;
+  let gateDurationSum = 0;
+  let gateDurationCount = 0;
+  const findingCategoryCounts = new Map<string, number>();
+
+  let refractRunsTotal = 0;
+  let refractAdversarialCount = 0;
+  let refractStandardCount = 0;
+  let refractWithPresetsCount = 0;
+  let refractWithCustomGuardrailsCount = 0;
+
+  let charterCopies = 0;
+  let yamlCopies = 0;
+  let yamlDownloads = 0;
+  let actionCopies = 0;
+
+  const mcpToolMap = new Map<string, { calls: number; errors: number }>();
+
+  for (const ev of eventRows) {
+    const meta = (ev.metadata ?? {}) as Record<string, unknown>;
+    if (ev.eventType === "stage_run" && ev.path === "/api/v3/gate" && (ev.statusCode ?? 200) < 400) {
+      gateRunsTotal += 1;
+      if (meta.verdict === "PASS") gatePassCount += 1;
+      else if (meta.verdict === "WARN") gateWarnCount += 1;
+      else if (meta.verdict === "BLOCK") gateBlockCount += 1;
+
+      if (meta.llmUsed === true) gateLayer3Count += 1;
+      else gateLayer1OnlyCount += 1;
+      if (typeof meta.llmSkippedReason === "string" && meta.llmSkippedReason.trim()) {
+        gateLayer3SkippedCount += 1;
+      }
+      if (meta.source === "github_pr") gateGithubPrCount += 1;
+      else if (meta.source === "raw_diff") gateRawDiffCount += 1;
+      if (typeof ev.durationMs === "number") {
+        gateDurationSum += ev.durationMs;
+        gateDurationCount += 1;
+      }
+      if (Array.isArray(meta.categories)) {
+        for (const cat of meta.categories) {
+          if (typeof cat === "string" && cat.trim()) {
+            findingCategoryCounts.set(cat, (findingCategoryCounts.get(cat) ?? 0) + 1);
+          }
+        }
+      }
+    }
+
+    if (
+      ev.eventType === "stage_run" &&
+      ev.path === "/api/v3/refract" &&
+      (ev.statusCode ?? 200) < 400
+    ) {
+      refractRunsTotal += 1;
+      if (meta.posture === "standard") refractStandardCount += 1;
+      else refractAdversarialCount += 1;
+      if (typeof meta.presetsCount === "number" && meta.presetsCount > 0) {
+        refractWithPresetsCount += 1;
+      }
+      if (typeof meta.customGuardrailsCount === "number" && meta.customGuardrailsCount > 0) {
+        refractWithCustomGuardrailsCount += 1;
+      }
+    }
+
+    if (ev.eventType === "copy_action") {
+      if (meta.target === "bootstrap_charter") charterCopies += 1;
+      else if (meta.target === "invariants_yaml") yamlCopies += 1;
+      else if (meta.target === "invariants_download") yamlDownloads += 1;
+      else if (meta.target === "github_action") actionCopies += 1;
+    }
+
+    if (ev.eventType === "mcp_call" && typeof meta.tool === "string" && meta.tool.trim()) {
+      const toolName = meta.tool.trim();
+      const entry = mcpToolMap.get(toolName) ?? { calls: 0, errors: 0 };
+      entry.calls += 1;
+      if ((ev.statusCode ?? 200) >= 400) {
+        entry.errors += 1;
+      }
+      mcpToolMap.set(toolName, entry);
+    }
+  }
+
+  const v3Activity: AdminV3ActivityOverview = {
+    gateRunsTotal,
+    gatePassCount,
+    gateWarnCount,
+    gateBlockCount,
+    gateBlockRatePct: pct(gateBlockCount, gateRunsTotal),
+    gateLayer1OnlyCount,
+    gateLayer3Count,
+    gateLayer3SkippedCount,
+    gateGithubPrCount,
+    gateRawDiffCount,
+    gateAvgDurationMs:
+      gateDurationCount > 0 ? Math.round(gateDurationSum / gateDurationCount) : null,
+    topFindingCategories: [...findingCategoryCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([category, count]) => ({ category, count })),
+    refractRunsTotal,
+    refractAdversarialCount,
+    refractStandardCount,
+    refractWithPresetsCount,
+    refractWithCustomGuardrailsCount,
+    charterCopies,
+    yamlCopies,
+    yamlDownloads,
+    actionCopies,
+    mcpToolBreakdown: [...mcpToolMap.entries()]
+      .sort((a, b) => b[1].calls - a[1].calls)
+      .slice(0, 12)
+      .map(([tool, stats]) => ({ tool, calls: stats.calls, errors: stats.errors })),
+  };
+
   return {
     windowDays,
     generatedAt: now.toISOString(),
@@ -833,5 +980,6 @@ export async function computePlatformAnalyticsSnapshot(
       triageStatus: f.triageStatus ?? "open",
     })),
     ...v2Analytics,
+    v3Activity,
   };
 }

@@ -10,9 +10,49 @@ import {
 } from "../index.js";
 
 describe("Horizon 2 (v1.2.0) — PR Spec-Drift Guard & GitHub Action Exporter", () => {
-  const dogfoodSpec = SpecIterationDocumentSchema.parse(
-    JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../../specprism/spec.json"), "utf8"))
-  );
+  const baseDogfood = JSON.parse(
+    readFileSync(resolve(import.meta.dirname, "../../../../specprism/spec.json"), "utf8")
+  ) as Record<string, unknown>;
+  const dogfoodSpec = SpecIterationDocumentSchema.parse({
+    ...baseDogfood,
+    stage: "stage_5_delta",
+    delta: {
+      baseIterationNumber: 61,
+      targetIterationNumber: 62,
+      userChangePrompt: "Add pure v3 teardown and 3-tool MCP server",
+      impactedStoryIds: ["US-001"],
+      requirementDeltas: [
+        {
+          id: "DLT-001",
+          operation: "ADDED",
+          reqId: "REQ-001",
+          storyId: "US-001",
+          nextEars: "WHEN called, THE Gate SHALL validate inputs.",
+          rationale: "Delta fixture for CI guard test.",
+        },
+      ],
+      testImpacts: [
+        {
+          testCaseId: "TC-001",
+          status: "regression_shield",
+          affectedReqIds: ["REQ-001"],
+          actionSummary: "Keep passing.",
+        },
+        {
+          testCaseId: "TC-002",
+          status: "regression_shield",
+          affectedReqIds: ["REQ-002"],
+          actionSummary: "Keep passing.",
+        },
+        {
+          testCaseId: "TC-003",
+          status: "regression_shield",
+          affectedReqIds: ["REQ-003"],
+          actionSummary: "Keep passing.",
+        },
+      ],
+    },
+  });
 
   it("generates a passing PR Drift Guard Markdown report with Regression Shields & idempotent comment marker", () => {
     const report = generateCiSpecDriftReport({

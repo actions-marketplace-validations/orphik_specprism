@@ -10,9 +10,56 @@ import {
   type SpecIterationDocument,
 } from "../index.js";
 
-const DOGFOOD_SPEC: SpecIterationDocument = SpecIterationDocumentSchema.parse(
-  JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../../specprism/spec.json"), "utf8"))
-);
+const DOGFOOD_SPEC: SpecIterationDocument = SpecIterationDocumentSchema.parse({
+  ...JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../../specprism/spec.json"), "utf8")),
+  stage: "stage_5_delta",
+  delta: {
+    baseIterationNumber: 1,
+    targetIterationNumber: 2,
+    userChangePrompt: "Regression shield test fixture",
+    impactedStoryIds: ["US-001"],
+    requirementDeltas: [],
+    testImpacts: [
+      {
+        testCaseId: "TC-001",
+        status: "regression_shield",
+        affectedReqIds: ["REQ-001"],
+        actionSummary: "Keep schemas.test.ts intact.",
+      },
+    ],
+  },
+  testCases: [
+    {
+      id: "TC-001",
+      title: "Orphan requirement schema check",
+      tier: "unit",
+      verifiesReqIds: ["REQ-001"],
+      targetFilePath: "packages/core/src/__tests__/schemas.test.ts",
+      skeletonCode: "expect(true).toBe(true);",
+      deterministicAssertions: ["Orphan requirement throws"],
+    },
+  ],
+  criteria: [
+    {
+      id: "REQ-001",
+      storyId: "US-001",
+      category: "non_functional_guardrail",
+      title: "Zero orphan check",
+      gwt: { given: ["a spec"], when: "parsed", then: ["no orphans"] },
+      ears: {
+        pattern: "ubiquitous",
+        systemName: "SpecPrism Schema",
+        triggerOrCondition: "parsing specs",
+        shallResponse: "reject orphan requirements",
+        rendered: "THE SpecPrism Schema SHALL reject orphan requirements.",
+      },
+      coaching: {
+        whyItMatters: "Prevents untested requirements.",
+        failureModePrevented: "Orphan requirements",
+      },
+    },
+  ],
+});
 
 describe("Horizon 12 (v1.7.0 Wave 1) — Diff Auditor, External Spec Importer & MCP Grader", () => {
   it("[TC-025] audits unified git diffs against Stage 5 Regression Shields, fake/skipped/mock-only tests, NODE_ENV backdoors, and out-of-scope edits", () => {

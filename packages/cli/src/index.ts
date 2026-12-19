@@ -312,28 +312,6 @@ export function runCli(argv: string[]): number {
     void runStdioMcpServer({
       critiquePosture: localPosture,
       critiqueCustomRules: localCustomRules,
-      async listUserSpecs() {
-        if (!existsSync(localSpecPath)) return [];
-        const parsed = SpecIterationDocumentSchema.safeParse(
-          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
-        );
-        return parsed.success
-          ? [
-              {
-                id: parsed.data.projectId,
-                title: parsed.data.triage.projectTitle || "Local Workspace Spec",
-                stage: parsed.data.stage,
-              },
-            ]
-          : [];
-      },
-      async loadSpecById(id) {
-        if (!existsSync(localSpecPath)) return null;
-        const parsed = SpecIterationDocumentSchema.safeParse(
-          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
-        );
-        return parsed.success && parsed.data.projectId === id ? parsed.data : null;
-      },
     });
     return 0;
   }
@@ -1340,34 +1318,7 @@ export async function runCliAsync(argv: string[]): Promise<number> {
   const [cmd] = argv;
 
   if (cmd === "mcp") {
-    const localSpecPath =
-      [".specprism/spec.json", "specprism/spec.json"]
-        .map((c) => resolve(process.cwd(), c))
-        .find((p) => existsSync(p)) ?? resolve(process.cwd(), ".specprism/spec.json");
-    await runStdioMcpServer({
-      async listUserSpecs() {
-        if (!existsSync(localSpecPath)) return [];
-        const parsed = SpecIterationDocumentSchema.safeParse(
-          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
-        );
-        return parsed.success
-          ? [
-              {
-                id: parsed.data.projectId,
-                title: parsed.data.triage.projectTitle || "Local Workspace Spec",
-                stage: parsed.data.stage,
-              },
-            ]
-          : [];
-      },
-      async loadSpecById(id) {
-        if (!existsSync(localSpecPath)) return null;
-        const parsed = SpecIterationDocumentSchema.safeParse(
-          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
-        );
-        return parsed.success && parsed.data.projectId === id ? parsed.data : null;
-      },
-    });
+    await runStdioMcpServer({});
     return 0;
   }
 
