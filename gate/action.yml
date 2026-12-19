@@ -1,0 +1,92 @@
+name: "SpecPrism Gate (v3)"
+description: "Adversarial PR & Invariant Gate — enforces .specprism/invariants.yaml, catches fake/weakened AI tests, optional diff-scoped mutation checks, and max-3 adversarial findings."
+branding:
+  icon: "shield"
+  color: "indigo"
+
+inputs:
+  invariants-path:
+    description: "Path to .specprism/invariants.yaml"
+    required: false
+    default: ".specprism/invariants.yaml"
+  base-ref:
+    description: "Base git ref for diff comparison"
+    required: false
+    default: "main"
+  mutate:
+    description: "Run Layer 2 diff-scoped mutation checks ('true' or 'false')"
+    required: false
+    default: "false"
+  test-cmd:
+    description: "Targeted test command to run when mutate is 'true'"
+    required: false
+    default: ""
+  model:
+    description: "Optional BYOK model ID (paired with OPENROUTER_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY)"
+    required: false
+    default: ""
+  post-comment:
+    description: "Post or update a single sticky PR comment when findings exist ('true' or 'false')"
+    required: false
+    default: "true"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run SpecPrism v3 Gate
+      id: gate
+      shell: bash
+      env:
+        INPUT_INVARIANTS_PATH: ${{ inputs.invariants-path }}
+        INPUT_BASE_REF: ${{ inputs.base-ref }}
+        INPUT_MUTATE: ${{ inputs.mutate }}
+        INPUT_TEST_CMD: ${{ inputs.test-cmd }}
+        INPUT_MODEL: ${{ inputs.model }}
+        SPECPRISM_MODEL: ${{ inputs.model }}
+      run: |
+        set +e
+        ARGS=(gate --base "$INPUT_BASE_REF" --format markdown)
+        if [ -f "$INPUT_INVARIANTS_PATH" ]; then
+          ARGS+=(--invariants "$INPUT_INVARIANTS_PATH")
+        fi
+        if [ "$INPUT_MUTATE" = "true" ] && [ -n "$INPUT_TEST_CMD" ]; then
+          ARGS+=(--mutate --test-cmd "$INPUT_TEST_CMD")
+        fi
+        if [ -z "${OPENROUTER_API_KEY:-}${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}${GOOGLE_API_KEY:-}" ] || [ -z "$INPUT_MODEL" ]; then
+          ARGS+=(--no-llm)
+        fi
+        OUT=$(npx -y specprism@latest "${ARGS[@]}" 2>&1)
+        CODE=$?
+        echo "$OUT"
+        {
+          echo "<!-- specprism-gate-v3 -->"
+          echo "$OUT"
+        } > "$RUNNER_TEMP/specprism-gate-report.md"
+        echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
+        echo "is_pass=$([ "$CODE" -eq 0 ] && echo "$OUT" | grep -q "SpecPrism Gate: PASS" && echo "true" || echo "false")" >> "$GITHUB_OUTPUT"
+        exit 0
+
+    - name: Upsert Sticky PR Comment (Silent on Clean PASS)
+      if: ${{ inputs.post-comment == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        IS_PASS: ${{ steps.gate.outputs.is_pass }}
+      run: |
+        EXISTING_ID=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate --jq '.[] | select(.body | contains("<!-- specprism-gate-v3 -->")) | .id' | head -n 1)
+        if [ "$IS_PASS" = "true" ] && [ -z "$EXISTING_ID" ]; then
+          echo "SpecPrism Gate PASS — staying silent on PR thread."
+          exit 0
+        fi
+        BODY=$(cat "$RUNNER_TEMP/specprism-gate-report.md")
+        if [ -n "$EXISTING_ID" ]; then
+          gh api -X PATCH "repos/$REPO/issues/comments/$EXISTING_ID" -f body="$BODY" > /dev/null
+        else
+          gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -f body="$BODY" > /dev/null
+        fi
+
+    - name: Enforce Gate Exit Code
+      shell: bash
+      run: exit "${{ steps.gate.outputs.exit_code }}"

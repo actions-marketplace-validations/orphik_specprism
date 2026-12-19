@@ -4,7 +4,7 @@ description: "File-locked Kanban project board coordinator (`specprism_board`) a
 license: MIT
 compatibility: "Node.js 20+ standard library only (zero npm install required). Works across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus live File-Locked Kanban Boards & remote MCP at https://spec-prism.app/mcp."
 metadata:
-  version: "2.0.1"
+  version: "2.1.0"
   domain: "ai-kanban-and-spec-driven-development"
   homepage: "https://spec-prism.app"
 ---
