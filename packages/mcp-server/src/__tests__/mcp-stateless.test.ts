@@ -11,7 +11,7 @@ describe("@specprism/mcp-server v3 — 3-tool stateless MCP", () => {
     const getRes = await handleStatelessMcpRequest(new Request("https://spec-prism.app/mcp"));
     expect(getRes.status).toBe(200);
     const getJson = (await getRes.json()) as { version: string; tools: string[] };
-    expect(getJson.version).toBe("3.0.1");
+    expect(getJson.version).toBe("3.0.2");
     expect(getJson.tools).toEqual([...V3_MCP_TOOL_NAMES]);
 
     const listRes = await dispatchStatelessMcpJsonRpc({
@@ -174,5 +174,90 @@ describe("@specprism/mcp-server v3 — 3-tool stateless MCP", () => {
     };
     expect(secondJson.result.structuredContent.invariant.id).toBe("INV-002");
     expect(secondJson.result.structuredContent.totalInvariants).toBe(2);
+  });
+
+  it("enforces MCP input size caps, ReDoS rejection, and returns llmSkippedReason without resolveLlm", async () => {
+    const oversizedDiff = await dispatchStatelessMcpJsonRpc({
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: { name: "specprism_gate", arguments: { gitDiff: "a".repeat(120_001) } },
+    });
+    expect(oversizedDiff.status).toBe(400);
+    const diffErr = (await oversizedDiff.json()) as { error: { code: number } };
+    expect(diffErr.error.code).toBe(-32602);
+
+    const tooManyGuardrails = await dispatchStatelessMcpJsonRpc({
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: {
+        name: "specprism_refract",
+        arguments: {
+          ideaPrompt: "Build an API gateway with strict per-tenant rate limiting.",
+          customGuardrails: Array.from({ length: 21 }, (_, i) => `Rule number ${i + 1} must hold.`),
+        },
+      },
+    });
+    expect(tooManyGuardrails.status).toBe(400);
+    const guardErr = (await tooManyGuardrails.json()) as { error: { code: number } };
+    expect(guardErr.error.code).toBe(-32602);
+
+    const redosLock = await dispatchStatelessMcpJsonRpc({
+      jsonrpc: "2.0",
+      id: 12,
+      method: "tools/call",
+      params: {
+        name: "specprism_lock_invariant",
+        arguments: {
+          project: "safe-app",
+          category: "auth",
+          rule: "Reject unsafe ReDoS forbid patterns.",
+          forbid_patterns: ["(a+)+$"],
+        },
+      },
+    });
+    expect(redosLock.status).toBe(400);
+    const redosErr = (await redosLock.json()) as { error: { code: number; message: string } };
+    expect(redosErr.error.code).toBe(-32602);
+    expect(redosErr.error.message).toMatch(/regex/i);
+
+    const refractNoLlm = await dispatchStatelessMcpJsonRpc({
+      jsonrpc: "2.0",
+      id: 13,
+      method: "tools/call",
+      params: {
+        name: "specprism_refract",
+        arguments: {
+          ideaPrompt: "Build an API gateway with strict per-tenant rate limiting.",
+          enableLlm: true,
+        },
+      },
+    });
+    expect(refractNoLlm.status).toBe(200);
+    const refractJson = (await refractNoLlm.json()) as {
+      result: { structuredContent: { llmUsed: boolean; llmSkippedReason?: string } };
+    };
+    expect(refractJson.result.structuredContent.llmUsed).toBe(false);
+    expect(refractJson.result.structuredContent.llmSkippedReason).toContain("BYOK");
+
+    const gateNoLlm = await dispatchStatelessMcpJsonRpc({
+      jsonrpc: "2.0",
+      id: 14,
+      method: "tools/call",
+      params: {
+        name: "specprism_gate",
+        arguments: {
+          gitDiff: "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n+export const A = 1;",
+          enableLlm: true,
+        },
+      },
+    });
+    expect(gateNoLlm.status).toBe(200);
+    const gateJson = (await gateNoLlm.json()) as {
+      result: { structuredContent: { llmUsed: boolean; llmSkippedReason?: string } };
+    };
+    expect(gateJson.result.structuredContent.llmUsed).toBe(false);
+    expect(gateJson.result.structuredContent.llmSkippedReason).toContain("BYOK");
   });
 });

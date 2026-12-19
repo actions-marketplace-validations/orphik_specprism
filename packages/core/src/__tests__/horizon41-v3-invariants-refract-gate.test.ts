@@ -460,4 +460,66 @@ invariants:
     expect(clamped.comprehensionBrief.verifyQuestions.length).toBeGreaterThan(0);
     expect(formatGateReportMarkdown(clamped)).toContain("SpecPrism Gate: BLOCK");
   });
+
+  it("rejects ReDoS-prone forbid_patterns while accepting safe regexes", () => {
+    const unsafePatterns = [
+      "(a+)+$",
+      "([a-z]+)*",
+      "(a|aa)+",
+      "(.*a){20}",
+      "(a)\\1+",
+      "(?=foo)",
+      "a".repeat(161),
+    ];
+
+    for (const pattern of unsafePatterns) {
+      const yaml = [
+        "version: 1",
+        "project: redos-test",
+        "invariants:",
+        "  - id: INV-001",
+        "    category: auth",
+        "    severity: block",
+        '    rule: "Block unsafe regex patterns."',
+        "    forbid_patterns:",
+        `      - ${JSON.stringify(pattern)}`,
+      ].join("\n");
+      expect(() => parseInvariantsYaml(yaml), `Expected reject for ${pattern}`).toThrow(/regex/i);
+
+      const base = parseInvariantsYaml(SAMPLE_INVARIANTS_YAML);
+      expect(
+        () =>
+          appendOrUpdateInvariant(base, {
+            id: "INV-099",
+            category: "auth",
+            severity: "block",
+            paths: ["src/**"],
+            rule: "Block unsafe regex patterns on upsert.",
+            forbid_patterns: [pattern],
+            require_negative_test: false,
+          }),
+        `Expected upsert reject for ${pattern}`
+      ).toThrow(/regex/i);
+    }
+
+    const safePatterns = [
+      "\\bparseFloat\\s*\\(",
+      "status\\s*===\\s*200.*position\\.open",
+      "(?:foo|bar)",
+    ];
+    for (const pattern of safePatterns) {
+      const yaml = [
+        "version: 1",
+        "project: safe-test",
+        "invariants:",
+        "  - id: INV-001",
+        "    category: api_contract",
+        "    severity: block",
+        '    rule: "Allow safe deterministic regexes."',
+        "    forbid_patterns:",
+        `      - ${JSON.stringify(pattern)}`,
+      ].join("\n");
+      expect(() => parseInvariantsYaml(yaml), `Expected accept for ${pattern}`).not.toThrow();
+    }
+  });
 });

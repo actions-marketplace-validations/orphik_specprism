@@ -28,7 +28,10 @@ export const InvariantRuleSchema = z.object({
     .trim()
     .min(10, "Invariant rule must be at least 10 characters.")
     .max(280, "Invariant rule must be 280 characters or fewer."),
-  forbid_patterns: z.array(z.string().min(1)).max(12).optional(),
+  forbid_patterns: z
+    .array(z.string().min(1).max(160, "forbid_patterns regex must be 160 characters or fewer."))
+    .max(12)
+    .optional(),
   require_negative_test: z.boolean().default(false),
   rationale: z.string().trim().max(240).optional(),
 });
@@ -43,17 +46,101 @@ export const InvariantsFileSchema = z.object({
 });
 export type InvariantsFile = z.infer<typeof InvariantsFileSchema>;
 
+const MAX_FORBID_PATTERN_LENGTH = 160;
+const BACKREFERENCE_RX = /(^|[^\\])\\[1-9]/;
+const LOOKAROUND_RX = /\(\?[=!<]/;
+const CONSECUTIVE_UNBOUNDED_RX = /\.\*\.\*|\.\+\.\+|\\s\*\\s\*|\\s\+\\s\+/;
+
+export function assertSafeForbidPattern(ruleId: string, pattern: string): void {
+  if (pattern.length > MAX_FORBID_PATTERN_LENGTH) {
+    throw new Error(
+      `Unsafe regex in ${ruleId} forbid_patterns: exceeds ${MAX_FORBID_PATTERN_LENGTH} character limit.`
+    );
+  }
+  if (BACKREFERENCE_RX.test(pattern)) {
+    throw new Error(
+      `Unsafe regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): backreferences are disallowed to prevent catastrophic backtracking (ReDoS).`
+    );
+  }
+  if (LOOKAROUND_RX.test(pattern)) {
+    throw new Error(
+      `Unsafe regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): lookarounds are disallowed to prevent catastrophic backtracking (ReDoS).`
+    );
+  }
+  if (CONSECUTIVE_UNBOUNDED_RX.test(pattern)) {
+    throw new Error(
+      `Unsafe regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): consecutive unbounded quantifiers risk catastrophic backtracking (ReDoS).`
+    );
+  }
+
+  const stack: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [];
+  let inCharClass = false;
+  let charClassStart = -1;
+
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i]!;
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (inCharClass) {
+      if (ch === "]" && i > charClassStart + 1) {
+        inCharClass = false;
+        charClassStart = -1;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      inCharClass = true;
+      charClassStart = i;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      continue;
+    }
+    if (ch === ")") {
+      const group = stack.pop();
+      const next = pattern[i + 1];
+      if (group && (next === "+" || next === "*" || next === "{")) {
+        if (group.hasQuantifier || group.hasAlternation) {
+          throw new Error(
+            `Unsafe regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): nested quantifier or quantified alternation risks catastrophic backtracking (ReDoS).`
+          );
+        }
+      }
+      if (group && group.hasQuantifier && stack.length > 0) {
+        stack[stack.length - 1]!.hasQuantifier = true;
+      }
+      continue;
+    }
+    if (ch === "|") {
+      if (stack.length > 0) {
+        stack[stack.length - 1]!.hasAlternation = true;
+      }
+      continue;
+    }
+    if (ch === "+" || ch === "*" || ch === "{") {
+      for (const frame of stack) {
+        frame.hasQuantifier = true;
+      }
+    }
+  }
+
+  try {
+    new RegExp(pattern);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Invalid regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): ${msg}`
+    );
+  }
+}
+
 function assertValidForbidPatterns(file: InvariantsFile): void {
   for (const inv of file.invariants) {
     for (const pattern of inv.forbid_patterns ?? []) {
-      try {
-        new RegExp(pattern);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        throw new Error(
-          `Invalid regex in ${inv.id} forbid_patterns (${JSON.stringify(pattern)}): ${msg}`
-        );
-      }
+      assertSafeForbidPattern(inv.id, pattern);
     }
   }
 }
@@ -133,14 +220,7 @@ export function appendOrUpdateInvariant(
 ): InvariantsFile {
   const validatedRule = InvariantRuleSchema.parse(rule);
   for (const pattern of validatedRule.forbid_patterns ?? []) {
-    try {
-      new RegExp(pattern);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(
-        `Invalid regex in ${validatedRule.id} forbid_patterns (${JSON.stringify(pattern)}): ${msg}`
-      );
-    }
+    assertSafeForbidPattern(validatedRule.id, pattern);
   }
   const idx = file.invariants.findIndex((existing) => existing.id === validatedRule.id);
   const nextInvariants =

@@ -68,12 +68,17 @@ const RefractArgsSchema = z.object({
   projectName: z.string().trim().min(1).max(80).optional(),
   posture: z.enum(["adversarial", "standard"]).optional(),
   guardrailPresets: z.array(GuardrailPresetIdSchema).max(6).optional(),
-  customGuardrails: z.union([z.array(z.string()), z.string()]).optional(),
+  customGuardrails: z
+    .union([z.array(z.string().max(280)).max(20), z.string().max(4_000)])
+    .optional(),
   enableLlm: z.boolean().optional().default(true),
 });
 
 const GateArgsSchema = z.object({
-  gitDiff: z.string().min(10, "gitDiff must be at least 10 characters."),
+  gitDiff: z
+    .string()
+    .min(10, "gitDiff must be at least 10 characters.")
+    .max(120_000, "gitDiff must be 120,000 characters or fewer."),
   invariantsYaml: z.string().max(40_000).optional(),
   enableLlm: z.boolean().optional().default(false),
 });
@@ -90,7 +95,10 @@ const LockInvariantArgsSchema = z.object({
   severity: InvariantSeveritySchema.optional().default("block"),
   paths: z.array(z.string().trim().min(1)).min(1).optional().default(["**"]),
   rule: z.string().trim().min(10, "rule must be at least 10 characters.").max(280),
-  forbid_patterns: z.array(z.string().min(1)).max(12).optional(),
+  forbid_patterns: z
+    .array(z.string().min(1).max(160, "forbid_patterns regex must be 160 characters or fewer."))
+    .max(12)
+    .optional(),
   require_negative_test: z.boolean().optional().default(false),
   rationale: z.string().trim().max(240).optional(),
 });
@@ -414,12 +422,22 @@ export async function dispatchStatelessMcpJsonRpc(
 
     let llm: LlmProviderClient | undefined;
     let llmUsed = false;
-    if (parsedArgs.data.enableLlm && options.resolveLlm) {
-      try {
-        llm = await options.resolveLlm();
-        llmUsed = true;
-      } catch {
-        llm = undefined;
+    let llmSkippedReason: string | undefined;
+    if (parsedArgs.data.enableLlm) {
+      if (!options.resolveLlm) {
+        llmSkippedReason =
+          "BYOK key required — sign in at https://spec-prism.app/settings, save a BYOK API key, and pass Authorization: Bearer sp_pat_*. Returning $0 deterministic output.";
+      } else {
+        try {
+          llm = await options.resolveLlm();
+          llmUsed = true;
+        } catch (err) {
+          llm = undefined;
+          llmSkippedReason =
+            err instanceof Error
+              ? `BYOK key required (${err.message}). Returning $0 deterministic output.`
+              : "BYOK key required — sign in at https://spec-prism.app/settings, save a BYOK API key, and pass Authorization: Bearer sp_pat_*. Returning $0 deterministic output.";
+        }
       }
     }
 
@@ -454,6 +472,7 @@ export async function dispatchStatelessMcpJsonRpc(
         invariantsYaml,
         bootstrapCharter,
         llmUsed,
+        ...(llmSkippedReason ? { llmSkippedReason } : {}),
         critiquePosture: callPostureMeta,
       },
     });
@@ -486,12 +505,22 @@ export async function dispatchStatelessMcpJsonRpc(
 
     let llm: LlmProviderClient | undefined;
     let llmUsed = false;
-    if (parsedArgs.data.enableLlm && options.resolveLlm) {
-      try {
-        llm = await options.resolveLlm();
-        llmUsed = true;
-      } catch {
-        llm = undefined;
+    let llmSkippedReason: string | undefined;
+    if (parsedArgs.data.enableLlm) {
+      if (!options.resolveLlm) {
+        llmSkippedReason =
+          "BYOK key required — sign in at https://spec-prism.app/settings, save a BYOK API key, and pass Authorization: Bearer sp_pat_*. Returning $0 deterministic output.";
+      } else {
+        try {
+          llm = await options.resolveLlm();
+          llmUsed = true;
+        } catch (err) {
+          llm = undefined;
+          llmSkippedReason =
+            err instanceof Error
+              ? `BYOK key required (${err.message}). Returning $0 deterministic output.`
+              : "BYOK key required — sign in at https://spec-prism.app/settings, save a BYOK API key, and pass Authorization: Bearer sp_pat_*. Returning $0 deterministic output.";
+        }
       }
     }
 
@@ -513,6 +542,7 @@ export async function dispatchStatelessMcpJsonRpc(
         report,
         markdown,
         llmUsed,
+        ...(llmSkippedReason ? { llmSkippedReason } : {}),
         critiquePosture: postureMeta,
       },
     });
@@ -572,12 +602,23 @@ export async function dispatchStatelessMcpJsonRpc(
       nextInvariants.push(rule);
     }
 
-    const nextDoc = InvariantsFileSchema.parse({
-      ...doc,
-      ...(parsedArgs.data.project ? { project: parsedArgs.data.project } : {}),
-      invariants: nextInvariants,
-    });
-    const invariantsYaml = serializeInvariantsYaml(nextDoc);
+    let nextDoc: InvariantsFile;
+    let invariantsYaml: string;
+    try {
+      nextDoc = InvariantsFileSchema.parse({
+        ...doc,
+        ...(parsedArgs.data.project ? { project: parsedArgs.data.project } : {}),
+        invariants: nextInvariants,
+      });
+      invariantsYaml = serializeInvariantsYaml(nextDoc);
+    } catch (err) {
+      return jsonRpcError(
+        id,
+        -32602,
+        err instanceof Error ? err.message : "Invalid invariant rule.",
+        400
+      );
+    }
 
     return jsonRpcResponse(id, {
       content: [
