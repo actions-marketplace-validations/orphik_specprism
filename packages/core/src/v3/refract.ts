@@ -216,7 +216,7 @@ export function compilePrePromptGuardrails(
         severity: "block",
         paths: category === "test_integrity" ? ["**/*.test.*", "**/*.spec.*"] : ["**"],
         rule: line,
-        require_negative_test: category === "auth" || category === "money_math" || category === "concurrency",
+        require_negative_test: false,
         rationale: "Locked upfront by user as a pre-prompt non-negotiable guardrail.",
       })
     );

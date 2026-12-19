@@ -186,6 +186,68 @@ describe("Horizon 41 — SpecPrism v3 Invariants, Refract & 3-Layer Gate (US-058
     expect(charter).toContain("# Project Bootstrap Charter: deltaveris-perps");
     expect(charter).toContain("Explicit v1 Scope Cuts");
     expect(charter).toContain("npx specprism@latest gate");
+
+    // Regression: custom wildcard guardrail must NOT falsely block unrelated clean diffs
+    const customOnlyInv = parseInvariantsYaml(
+      serializeInvariantsYaml({
+        version: 1,
+        project: guardedOffline.projectName,
+        posture: "adversarial",
+        max_pr_findings: 3,
+        invariants: guardedOffline.starterInvariants,
+      })
+    );
+    const customIsolatedRule = customOnlyInv.invariants.find((r) =>
+      r.rule.includes("Isolated margin only")
+    );
+    expect(customIsolatedRule?.require_negative_test).toBe(false);
+
+    const cleanUnrelatedDiff = [
+      "diff --git a/src/utils/label.ts b/src/utils/label.ts",
+      "--- a/src/utils/label.ts",
+      "+++ b/src/utils/label.ts",
+      "@@ -1,1 +1,2 @@",
+      "+export const LABEL = 'SpecPrism v3';",
+    ].join("\n");
+    const cleanCheck = await runSpecPrismGate({
+      gitDiff: cleanUnrelatedDiff,
+      invariants: customOnlyInv,
+    });
+    expect(cleanCheck.verdict).toBe("PASS");
+    expect(cleanCheck.findings).toHaveLength(0);
+
+    // Scoped wildcard safeguard: even a manually authored paths:["**"] + require_negative_test:true skips L1 FP
+    const manualWildcard = parseInvariantsYaml(`
+version: 1
+project: test-fp
+invariants:
+  - id: INV-001
+    category: money_math
+    severity: block
+    paths: ["**"]
+    rule: "Always enforce isolated margin across money paths."
+    require_negative_test: true
+`);
+    const wildcardCheck = await runSpecPrismGate({
+      gitDiff: cleanUnrelatedDiff,
+      invariants: manualWildcard,
+    });
+    expect(wildcardCheck.verdict).toBe("PASS");
+
+    // Scoped preset on a guarded prod file without negative test STILL blocks
+    const ordersDiff = [
+      "diff --git a/src/execution/orders.ts b/src/execution/orders.ts",
+      "--- a/src/execution/orders.ts",
+      "+++ b/src/execution/orders.ts",
+      "@@ -1,1 +1,2 @@",
+      "+export function pingOrderBook() { return true; }",
+    ].join("\n");
+    const ordersCheck = await runSpecPrismGate({
+      gitDiff: ordersDiff,
+      invariants: customOnlyInv,
+    });
+    expect(ordersCheck.verdict).toBe("BLOCK");
+    expect(ordersCheck.findings.some((f) => f.category === "missing_negative_test")).toBe(true);
   });
 
   it("[TC-150] catches deterministic invariant violations, fake/weakened tests, mocked target modules, swallowed errors, and diff-scoped surviving mutants", () => {

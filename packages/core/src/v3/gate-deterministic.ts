@@ -401,10 +401,17 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
     }
   }
 
-  // 5. require_negative_test check across matched invariants on changed prod files
+  // 5. require_negative_test check across path-scoped invariants on changed prod files
   const hasNegativeTestAdded = NEGATIVE_TEST_TOKEN_RX.test(allAddedTestText);
   for (const rule of matchedInvariants) {
     if (!rule.require_negative_test) continue;
+    const isUnscopedWildcard =
+      rule.paths.length > 0 &&
+      rule.paths.every((g) => {
+        const clean = g.trim();
+        return clean === "**" || clean === "**/*";
+      });
+    if (isUnscopedWildcard) continue;
     const touchedProd = parsedFiles.find(
       (f) =>
         !f.isDeleted &&
