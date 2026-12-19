@@ -27,12 +27,15 @@ import {
   createLlmProviderClient,
   exportSpecBundleFiles,
   formatDiffAuditMarkdown,
+  formatBootstrapCharterMarkdown,
   formatGateReportMarkdown,
   formatMcpGradeMarkdown,
   formatMutationSanityMarkdown,
   formatRefractionMarkdown,
   generateCiSpecDriftReport,
   gradeMcpServerCompliance,
+  type GuardrailPresetId,
+  GuardrailPresetIdSchema,
   importExternalMarkdownSpec,
   ingestUatReport,
   type InvariantsFile,
@@ -1521,19 +1524,34 @@ export async function runCliAsync(argv: string[]): Promise<number> {
   if (cmd === "refract") {
     let ideaParts: string[] = [];
     let outRel = "";
+    let charterOutRel = "";
     let projectName: string | undefined;
     let modelId: string | undefined;
     let posture: "adversarial" | "standard" = "adversarial";
     let noLlm = false;
     let writeYes = false;
     let asJson = false;
+    const guardrailPresets: GuardrailPresetId[] = [];
+    const customGuardrails: string[] = [];
 
     for (let i = 1; i < argv.length; i += 1) {
       const tok = argv[i]!;
       if (tok === "--out" && argv[i + 1]) outRel = argv[++i]!;
+      else if (tok === "--charter-out" && argv[i + 1]) charterOutRel = argv[++i]!;
       else if (tok === "--project" && argv[i + 1]) projectName = argv[++i]!;
       else if (tok === "--model" && argv[i + 1]) modelId = argv[++i]!;
-      else if (tok === "--posture" && argv[i + 1]) {
+      else if (tok === "--preset" && argv[i + 1]) {
+        const parsedPreset = GuardrailPresetIdSchema.safeParse(argv[++i]!);
+        if (!parsedPreset.success) {
+          console.error(
+            `[specprism:refract] Invalid --preset value. Allowed: ${GuardrailPresetIdSchema.options.join(", ")}`
+          );
+          return 1;
+        }
+        guardrailPresets.push(parsedPreset.data);
+      } else if (tok === "--guardrail" && argv[i + 1]) {
+        customGuardrails.push(argv[++i]!);
+      } else if (tok === "--posture" && argv[i + 1]) {
         posture = normalizeCritiquePostureMode(argv[++i]!);
       } else if (tok === "--no-llm") noLlm = true;
       else if (tok === "--yes") writeYes = true;
@@ -1544,7 +1562,7 @@ export async function runCliAsync(argv: string[]): Promise<number> {
     const ideaPrompt = ideaParts.join(" ").trim();
     if (!ideaPrompt) {
       console.error(
-        'Usage: specprism refract "<idea prompt>" [--project <name>] [--out .specprism/invariants.yaml] [--posture adversarial|standard] [--model <id>] [--no-llm] [--yes] [--json]'
+        'Usage: specprism refract "<idea prompt>" [--project <name>] [--preset <id>] [--guardrail "<rule>"] [--out .specprism/invariants.yaml] [--charter-out BOOTSTRAP_CHARTER.md] [--posture adversarial|standard] [--model <id>] [--no-llm] [--yes] [--json]'
       );
       return 1;
     }
@@ -1562,25 +1580,38 @@ export async function runCliAsync(argv: string[]): Promise<number> {
         ideaPrompt,
         projectName,
         existingInvariants,
+        guardrailPresets,
+        customGuardrails,
         llm,
         posture,
       });
 
+      let nextFile: InvariantsFile = existingInvariants
+        ? existingInvariants
+        : InvariantsFileSchema.parse({
+            version: 1,
+            project: result.projectName,
+            posture,
+            max_pr_findings: 3,
+            invariants: [],
+          });
+      for (const inv of result.starterInvariants) {
+        nextFile = appendOrUpdateInvariant(nextFile, inv);
+      }
+      const renderedYaml = serializeInvariantsYaml(nextFile);
+
       if (absOut && (writeYes || outRel)) {
-        let nextFile: InvariantsFile = existingInvariants
-          ? existingInvariants
-          : InvariantsFileSchema.parse({
-              version: 1,
-              project: result.projectName,
-              posture,
-              max_pr_findings: 3,
-              invariants: [],
-            });
-        for (const inv of result.starterInvariants) {
-          nextFile = appendOrUpdateInvariant(nextFile, inv);
-        }
         mkdirSync(dirname(absOut), { recursive: true });
-        writeFileSync(absOut, serializeInvariantsYaml(nextFile), "utf8");
+        writeFileSync(absOut, renderedYaml, "utf8");
+      }
+      if (charterOutRel) {
+        const absCharter = resolve(process.cwd(), charterOutRel);
+        mkdirSync(dirname(absCharter), { recursive: true });
+        writeFileSync(
+          absCharter,
+          formatBootstrapCharterMarkdown(result, renderedYaml) + "\n",
+          "utf8"
+        );
       }
 
       if (asJson) {
@@ -1589,6 +1620,11 @@ export async function runCliAsync(argv: string[]): Promise<number> {
         console.log(formatRefractionMarkdown(result));
         if (absOut && (writeYes || outRel)) {
           console.log(`\n[specprism:refract] Wrote invariants -> ${absOut}`);
+        }
+        if (charterOutRel) {
+          console.log(
+            `[specprism:refract] Wrote charter -> ${resolve(process.cwd(), charterOutRel)}`
+          );
         }
       }
       return 0;

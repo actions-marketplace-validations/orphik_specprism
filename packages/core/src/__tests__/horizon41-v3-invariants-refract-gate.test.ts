@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildCritiquePostureDirective,
   appendOrUpdateInvariant,
+  compilePrePromptGuardrails,
+  formatBootstrapCharterMarkdown,
   formatGateReportMarkdown,
   formatRefractionMarkdown,
   generateDiffScopedMutants,
@@ -12,6 +14,7 @@ import {
   type LlmProviderClient,
   matchGlobPath,
   matchInvariantsForFiles,
+  parseCustomGuardrailLines,
   parseInvariantsYaml,
   refractIdeaToInvariants,
   runDeterministicGate,
@@ -126,6 +129,63 @@ describe("Horizon 41 — SpecPrism v3 Invariants, Refract & 3-Layer Gate (US-058
       buildCritiquePostureDirective({ mode: "adversarial" }).slice(0, 40)
     );
     expect(withLlm.forks).toHaveLength(3);
+
+    // Pre-Prompt Guardrails + Bootstrap Charter
+    const parsedLines = parseCustomGuardrailLines(
+      "- Isolated margin only; reject Cross margin.\n* Hard leverage ceiling <= 2.0x.\nshort\n- isolated margin only; reject cross margin."
+    );
+    expect(parsedLines).toHaveLength(2);
+    const compiled = compilePrePromptGuardrails(["integer_money_math", "sandbox_demo_first"], parsedLines);
+    expect(compiled).toHaveLength(4);
+    expect(compiled.every((r) => r.severity === "block")).toBe(true);
+
+    const guardedOffline = await refractIdeaToInvariants({
+      ideaPrompt: "Build a Kalshi perps trading engine with margin sizing.",
+      projectName: "deltaveris-perps",
+      guardrailPresets: ["integer_money_math", "sandbox_demo_first"],
+      customGuardrails: parsedLines,
+    });
+    expect(
+      guardedOffline.starterInvariants.some((r) => r.rule.includes("Isolated margin only"))
+    ).toBe(true);
+    expect(
+      guardedOffline.starterInvariants.some((r) => r.rule.includes("Hard leverage ceiling <= 2.0x"))
+    ).toBe(true);
+
+    let guardedUserPrompt = "";
+    const guardedLlm: LlmProviderClient = {
+      modelId: "mock/orth",
+      async generateStructured(params) {
+        guardedUserPrompt = params.userPrompt;
+        return offline as never;
+      },
+    };
+    const guardedWithLlm = await refractIdeaToInvariants({
+      ideaPrompt: "Build a Kalshi perps trading engine.",
+      projectName: "deltaveris-perps",
+      guardrailPresets: ["no_mocked_core_tests"],
+      customGuardrails: ["Isolated margin only; reject Cross margin."],
+      llm: guardedLlm,
+    });
+    expect(guardedUserPrompt).toContain("NON-NEGOTIABLE PRE-PROMPT GUARDRAILS");
+    expect(guardedUserPrompt).toContain("Isolated margin only");
+    expect(
+      guardedWithLlm.starterInvariants.some((r) => r.rule.includes("Isolated margin only"))
+    ).toBe(true);
+
+    const charter = formatBootstrapCharterMarkdown(
+      guardedOffline,
+      serializeInvariantsYaml({
+        version: 1,
+        project: guardedOffline.projectName,
+        posture: "adversarial",
+        max_pr_findings: 3,
+        invariants: guardedOffline.starterInvariants,
+      })
+    );
+    expect(charter).toContain("# Project Bootstrap Charter: deltaveris-perps");
+    expect(charter).toContain("Explicit v1 Scope Cuts");
+    expect(charter).toContain("npx specprism@latest gate");
   });
 
   it("[TC-150] catches deterministic invariant violations, fake/weakened tests, mocked target modules, swallowed errors, and diff-scoped surviving mutants", () => {

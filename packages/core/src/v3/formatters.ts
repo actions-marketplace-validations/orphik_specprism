@@ -19,7 +19,9 @@ export function formatGateReportMarkdown(report: GateReport): string {
   for (const f of report.findings) {
     const loc = f.line ? `${f.file}:${f.line}` : f.file;
     const badge = f.severity === "block" ? "BLOCK" : "WARN";
-    lines.push(`### [${badge}] ${f.category} — \`${loc}\` (Layer ${f.layer}${f.invariantId ? ` · ${f.invariantId}` : ""})`);
+    lines.push(
+      `### [${badge}] ${f.category} — \`${loc}\` (Layer ${f.layer}${f.invariantId ? ` · ${f.invariantId}` : ""})`
+    );
     lines.push(`- **Evidence:** ${f.evidence}`);
     lines.push(`- **Failure mode:** ${f.failureScenario}`);
     lines.push(`- **Minimal fix:** ${f.minimalFix}`);
@@ -64,8 +66,46 @@ export function formatRefractionMarkdown(result: RefractionResult): string {
 
   lines.push("", `### Starter Invariants (${result.starterInvariants.length})`);
   for (const inv of result.starterInvariants) {
-    lines.push(`- **${inv.id}** [${inv.severity}/${inv.category}] (${inv.paths.join(", ")}): ${inv.rule}`);
+    lines.push(
+      `- **${inv.id}** [${inv.severity}/${inv.category}] (${inv.paths.join(", ")}): ${inv.rule}`
+    );
   }
 
+  return lines.join("\n");
+}
+
+export function formatBootstrapCharterMarkdown(
+  result: RefractionResult,
+  invariantsYaml: string
+): string {
+  const recommended = result.forks.find((f) => f.recommended) ?? result.forks[0]!;
+  const lines: string[] = [
+    `# Project Bootstrap Charter: ${result.projectName}`,
+    "",
+    result.problemStatement,
+    "",
+    "## 1. Recommended Architecture (Start Here)",
+    `- **Fork:** ${recommended.tier.toUpperCase()} — ${recommended.label}`,
+    `- **Summary:** ${recommended.summary}`,
+    `- **Estimated footprint:** ~${recommended.estimatedFiles} files · $${recommended.monthlyInfraCostUsd}/mo`,
+    `- **First failure mode:** ${recommended.firstFailureMode}`,
+    "",
+    "## 2. Explicit v1 Scope Cuts (Do NOT Build)",
+    ...result.scopeCuts.map((c) => `- **Cut ${c.cut}:** ${c.why}`),
+    "",
+    "## 3. Locked Non-Negotiable Invariants (`.specprism/invariants.yaml`)",
+    "Save this exact contract before writing application code:",
+    "",
+    "```yaml",
+    invariantsYaml.trim(),
+    "```",
+    "",
+    "## 4. Mandatory Zero-Bypass Verification Gate",
+    "Never bypass pre-push hooks (`--no-verify` is forbidden). Every PR must pass:",
+    "",
+    "```bash",
+    "npx specprism@latest gate --base main --invariants .specprism/invariants.yaml",
+    "```",
+  ];
   return lines.join("\n");
 }
