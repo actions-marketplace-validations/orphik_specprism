@@ -14,15 +14,18 @@ import {
   type CritiquePostureMode,
   exportSpecBundleFiles,
   formatDiffAuditMarkdown,
+  formatGateReportMarkdown,
   importExternalMarkdownSpec,
   ingestUatReport,
   type LlmProviderClient,
   lockStage1Assumptions,
   MCP_PROTOCOL_VERSION,
   normalizePushedSurfaceJson,
+  parseInvariantsYaml,
   redTeamSpecAdversarially,
   type RepoSurfaceContext,
   reverseExtractBrownfieldSpec,
+  runSpecPrismGate,
   selectRivalAdversaryDialect,
   type SocraticTriage,
   SocraticTriageSchema,
@@ -674,6 +677,11 @@ export async function dispatchStatelessMcpRpc(
                     type: "boolean",
                     description:
                       "When true (default), flags newly added TC-* test files that mock or omit all references to their linked story entrySurface.",
+                  },
+                  invariantsYaml: {
+                    type: "string",
+                    description:
+                      "Optional .specprism/invariants.yaml contents to run SpecPrism v3 Layer 1 forensics (forbid_patterns, fake/weakened tests, mocked targets, swallowed errors) and return a max-3 Refraction Card.",
                   },
                 },
                 required: ["gitDiff"],
@@ -1487,6 +1495,51 @@ export async function dispatchStatelessMcpRpc(
             error: {
               code: -32602,
               message: "Provide a non-empty string 'gitDiff' to audit.",
+            },
+          },
+        };
+      }
+
+      if (typeof toolArgs.invariantsYaml === "string" && toolArgs.invariantsYaml.trim()) {
+        let parsedInvariants;
+        try {
+          parsedInvariants = parseInvariantsYaml(toolArgs.invariantsYaml);
+        } catch (invErr) {
+          return {
+            status: 400,
+            cacheControl: "no-store",
+            body: {
+              jsonrpc: "2.0",
+              id: id ?? null,
+              error: {
+                code: -32602,
+                message:
+                  invErr instanceof Error
+                    ? `Invalid invariantsYaml: ${invErr.message}`
+                    : "Invalid invariantsYaml payload.",
+              },
+            },
+          };
+        }
+
+        const report = await runSpecPrismGate({
+          gitDiff: toolArgs.gitDiff,
+          invariants: parsedInvariants,
+        });
+        const markdown = formatGateReportMarkdown(report);
+        const invPosture = buildCritiquePostureMetadata({ mode: parsedInvariants.posture });
+        return {
+          status: 200,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            result: {
+              protocolVersion: MCP_PROTOCOL_VERSION,
+              critiquePosture: invPosture,
+              report,
+              markdown,
+              content: [{ type: "text", text: JSON.stringify({ report, markdown }, null, 2) }],
             },
           },
         };

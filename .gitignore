@@ -13,6 +13,8 @@ out/
 
 # Local databases & runtime data
 .specprism/
+!examples/deltaveris-perps/.specprism/
+!examples/deltaveris-perps/.specprism/invariants.yaml
 pgdata/
 *.db
 *.sqlite

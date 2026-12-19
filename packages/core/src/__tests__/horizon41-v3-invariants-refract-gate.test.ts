@@ -1,0 +1,341 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  buildCritiquePostureDirective,
+  appendOrUpdateInvariant,
+  formatGateReportMarkdown,
+  formatRefractionMarkdown,
+  generateDiffScopedMutants,
+  type InvariantRule,
+  type LlmProviderClient,
+  matchGlobPath,
+  matchInvariantsForFiles,
+  parseInvariantsYaml,
+  refractIdeaToInvariants,
+  runDeterministicGate,
+  runDiffScopedMutationGate,
+  runSpecPrismGate,
+  serializeInvariantsYaml,
+} from "../index.js";
+
+const SAMPLE_INVARIANTS_YAML = `version: 1
+project: deltaveris-perps
+posture: adversarial
+max_pr_findings: 3
+invariants:
+  - id: INV-001
+    category: api_contract
+    severity: block
+    paths:
+      - "**/kalshi/**"
+      - "src/execution/**"
+    rule: "Never treat HTTP 200 OK on a Kalshi /margin IOC order ack as filled; require filled_quantity > 0."
+    forbid_patterns:
+      - "status\\\\s*===\\\\s*200.*position\\\\.open"
+    require_negative_test: true
+    rationale: "IOC margin orders return 200 OK even when zero contracts fill."
+  - id: INV-002
+    category: money_math
+    severity: block
+    paths:
+      - "src/risk/**"
+    rule: "Use integer minor units for margin sizing; never use parseFloat."
+    forbid_patterns:
+      - "\\\\bparseFloat\\\\s*\\\\("
+    require_negative_test: false
+`;
+
+describe("Horizon 41 — SpecPrism v3 Invariants, Refract & 3-Layer Gate (US-058 / REQ-164..REQ-166)", () => {
+  it("[TC-149] validates .specprism/invariants.yaml round-trip, regex compilation, glob matching, upsert, and refract 3-fork generation", async () => {
+    const parsed = parseInvariantsYaml(SAMPLE_INVARIANTS_YAML);
+    expect(parsed.project).toBe("deltaveris-perps");
+    expect(parsed.posture).toBe("adversarial");
+    expect(parsed.max_pr_findings).toBe(3);
+    expect(parsed.invariants).toHaveLength(2);
+
+    const roundTripped = parseInvariantsYaml(serializeInvariantsYaml(parsed));
+    expect(roundTripped).toEqual(parsed);
+
+    expect(() =>
+      parseInvariantsYaml(`version: 1\nproject: bad\ninvariants:\n  - id: BAD-1\n    category: auth\n    severity: block\n    rule: "Must be valid ID format."\n`)
+    ).toThrow();
+
+    expect(() =>
+      parseInvariantsYaml(
+        `version: 1\nproject: bad-rx\ninvariants:\n  - id: INV-001\n    category: auth\n    severity: block\n    rule: "Must reject invalid regex."\n    forbid_patterns:\n      - "[unclosed("\n`
+      )
+    ).toThrow(/regex/i);
+
+    expect(matchGlobPath("apps/perps/src/kalshi/client.ts", "**/kalshi/**")).toBe(true);
+    expect(matchGlobPath("src/execution/orders.ts", "src/**/*.ts")).toBe(true);
+    expect(matchGlobPath("src/risk/margin.test.ts", "**/*.test.*")).toBe(true);
+    expect(matchGlobPath("src/ui/button.tsx", "src/risk/**")).toBe(false);
+
+    const matched = matchInvariantsForFiles(parsed, ["src/risk/margin.ts"]);
+    expect(matched.map((r) => r.id)).toEqual(["INV-002"]);
+
+    const newRule: InvariantRule = {
+      id: "INV-003",
+      category: "auth",
+      severity: "block",
+      paths: ["src/api/**"],
+      rule: "Reject unauthenticated POST requests with HTTP 401 before mutation.",
+      require_negative_test: true,
+    };
+    const upserted = appendOrUpdateInvariant(parsed, newRule);
+    expect(upserted.invariants).toHaveLength(3);
+    const replaced = appendOrUpdateInvariant(upserted, {
+      ...newRule,
+      rule: "Reject unauthenticated requests with HTTP 401 before any side effect.",
+    });
+    expect(replaced.invariants).toHaveLength(3);
+    expect(replaced.invariants[2]?.rule).toContain("side effect");
+    expect(replaced.invariants[0]?.id).toBe("INV-001");
+
+    // Offline deterministic fallback
+    const offline = await refractIdeaToInvariants({
+      ideaPrompt: "Build a Kalshi perps trading engine with margin sizing and websocket order fills.",
+      projectName: "deltaveris-perps",
+      posture: "adversarial",
+    });
+    expect(offline.forks).toHaveLength(3);
+    expect(offline.forks.map((f) => f.tier)).toEqual(["minimal", "balanced", "scale"]);
+    expect(offline.scopeCuts.length).toBeGreaterThanOrEqual(3);
+    expect(offline.scopeCuts.length).toBeLessThanOrEqual(6);
+    expect(offline.starterInvariants.length).toBeGreaterThanOrEqual(5);
+    expect(offline.starterInvariants.length).toBeLessThanOrEqual(10);
+    expect(formatRefractionMarkdown(offline)).toContain("deltaveris-perps");
+
+    // Mock LLM path verifies ADVERSARIAL_BASE_DIRECTIVE injection
+    let capturedSystem = "";
+    const mockLlm: LlmProviderClient = {
+      modelId: "mock/orth-model",
+      async generateStructured(params) {
+        capturedSystem = params.systemPrompt;
+        return offline as never;
+      },
+    };
+    const withLlm = await refractIdeaToInvariants({
+      ideaPrompt: "Build an automated invoice reminder app for freelancers.",
+      projectName: "invoicer",
+      llm: mockLlm,
+    });
+    expect(capturedSystem).toContain(
+      buildCritiquePostureDirective({ mode: "adversarial" }).slice(0, 40)
+    );
+    expect(withLlm.forks).toHaveLength(3);
+  });
+
+  it("[TC-150] catches deterministic invariant violations, fake/weakened tests, mocked target modules, swallowed errors, and diff-scoped surviving mutants", () => {
+    const invariants = parseInvariantsYaml(SAMPLE_INVARIANTS_YAML);
+
+    const naughtyDiff = [
+      "diff --git a/src/execution/orders.ts b/src/execution/orders.ts",
+      "--- a/src/execution/orders.ts",
+      "+++ b/src/execution/orders.ts",
+      "@@ -10,4 +10,9 @@ export function handleOrder(res: any) {",
+      "+  // status === 200 should not trigger comment position.open",
+      "+  if (res.status === 200) return position.open();",
+      "+  try { submit(); } catch {}",
+      "+  return null;",
+      "diff --git a/src/risk/margin.ts b/src/risk/margin.ts",
+      "--- a/src/risk/margin.ts",
+      "+++ b/src/risk/margin.ts",
+      "@@ -1,3 +1,5 @@",
+      "+export function calcSize(raw: string) {",
+      "+  return parseFloat(raw) * 2;",
+      "+}",
+      "diff --git a/src/risk/margin.test.ts b/src/risk/margin.test.ts",
+      "--- a/src/risk/margin.test.ts",
+      "+++ b/src/risk/margin.test.ts",
+      "@@ -1,6 +1,8 @@",
+      "-expect(res.status).toBe(401);",
+      "+vi.mock('../risk/margin', () => ({ calcSize: () => 42 }));",
+      "+it.skip('skips margin floor', () => {",
+      "+  expect(true).toBe(true);",
+      "+  const msg = 'expect(true).toBe(true)';",
+      "+});",
+    ].join("\n");
+
+    const det = runDeterministicGate({ gitDiff: naughtyDiff, invariants });
+    const categories = new Set(det.findings.map((f) => f.category));
+    expect(categories.has("invariant_violation")).toBe(true);
+    expect(categories.has("missing_negative_test")).toBe(true);
+    expect(categories.has("assertion_weakened")).toBe(true);
+    expect(categories.has("fake_test_slop")).toBe(true);
+    expect(categories.has("target_module_mocked")).toBe(true);
+    expect(categories.has("swallowed_error")).toBe(true);
+
+    // Comment line must not trigger invariant violation
+    const forbidden = det.findings.filter(
+      (f) => f.category === "invariant_violation" && f.file === "src/execution/orders.ts"
+    );
+    expect(forbidden.every((f) => f.line === 11)).toBe(true);
+
+    // Quoted fixture string must not trigger fake_test_slop on its own
+    const fixtureOnlyDiff = [
+      "diff --git a/src/risk/fixture.test.ts b/src/risk/fixture.test.ts",
+      "--- a/src/risk/fixture.test.ts",
+      "+++ b/src/risk/fixture.test.ts",
+      "@@ -1,2 +1,4 @@",
+      "+const sample = 'expect(true).toBe(true)';",
+      "+expect(sample).toContain('expect');",
+    ].join("\n");
+    const fixtureRes = runDeterministicGate({ gitDiff: fixtureOnlyDiff, invariants });
+    expect(fixtureRes.findings.some((f) => f.category === "fake_test_slop")).toBe(false);
+
+    // Diff-scoped mutation testing
+    const sourceCode = [
+      "export function untouchedGuard(ok: boolean) {",
+      "  if (!ok) return { status: 403 };",
+      "  return { status: 200 };",
+      "}",
+      "export function checkFill(filledQty: number) {",
+      "  if (filledQty > 0) return true;",
+      "  return false;",
+      "}",
+    ].join("\n");
+
+    const mutants = generateDiffScopedMutants({
+      filePath: "src/execution/fill.ts",
+      sourceCode,
+      changedLineNumbers: new Set([6]),
+      maxMutants: 5,
+    });
+    expect(mutants.length).toBeGreaterThan(0);
+    expect(mutants.every((m) => m.lineNumber === 6)).toBe(true);
+    expect(mutants.some((m) => m.mutatedLine.includes(">="))).toBe(true);
+
+    const tmp = mkdtempSync(join(tmpdir(), "specprism-v3-mut-"));
+    try {
+      const targetPath = join(tmp, "fill.ts");
+      writeFileSync(targetPath, sourceCode, "utf8");
+      const mutDiff = [
+        "diff --git a/fill.ts b/fill.ts",
+        "--- a/fill.ts",
+        "+++ b/fill.ts",
+        "@@ -5,3 +5,4 @@",
+        "+  if (filledQty > 0) return true;",
+      ].join("\n");
+      const adjustedDiff = mutDiff.replace("@@ -5,3 +5,4 @@", "@@ -6,1 +6,1 @@");
+
+      const mutRes = runDiffScopedMutationGate({
+        gitDiff: adjustedDiff,
+        cwd: tmp,
+        maxMutants: 3,
+        runTestCommand: () => ({ exitCode: 0, output: "all passed despite mutant" }),
+      });
+      expect(mutRes.findings.length).toBeGreaterThan(0);
+      expect(mutRes.findings[0]?.layer).toBe(2);
+      expect(mutRes.findings[0]?.severity).toBe("block");
+      expect(mutRes.findings[0]?.category).toBe("mutant_survived");
+      expect(readFileSync(targetPath, "utf8")).toBe(sourceCode);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("[TC-151] enforces silent PASS on clean diffs, clamps excess findings to max_pr_findings (3), injects adversarial directive in Layer 3, and emits comprehensionBrief", async () => {
+    const invariants = parseInvariantsYaml(SAMPLE_INVARIANTS_YAML);
+    const cleanDiff = [
+      "diff --git a/src/ui/label.ts b/src/ui/label.ts",
+      "--- a/src/ui/label.ts",
+      "+++ b/src/ui/label.ts",
+      "@@ -1,2 +1,3 @@",
+      "+export const APP_LABEL = 'DeltaVeris Perps';",
+    ].join("\n");
+
+    const passReport = await runSpecPrismGate({ gitDiff: cleanDiff, invariants });
+    expect(passReport.verdict).toBe("PASS");
+    expect(passReport.findings).toHaveLength(0);
+    const md = formatGateReportMarkdown(passReport);
+    expect(md.trim().split(/\r?\n/)).toHaveLength(1);
+    expect(md).toContain("SpecPrism Gate: PASS");
+
+    let layer3System = "";
+    const mockLlm: LlmProviderClient = {
+      modelId: "mock/rival",
+      async generateStructured(params) {
+        layer3System = params.systemPrompt;
+        return {
+          findings: [
+            {
+              id: "L3-1",
+              layer: 3,
+              severity: "block",
+              category: "security_or_auth_hole",
+              file: "src/api/order.ts",
+              line: 12,
+              evidence: "Missing auth guard before placeOrder",
+              failureScenario: "Anonymous POST opens leveraged position.",
+              minimalFix: "Return 401 when session is null.",
+            },
+            {
+              id: "L3-2",
+              layer: 3,
+              severity: "warn",
+              category: "egregious_bloat",
+              file: "src/api/order.ts",
+              line: 30,
+              evidence: "Added Redis client for single-key cache",
+              failureScenario: "Extra infra failure mode for zero gain.",
+              minimalFix: "Replace with a 5-line Map.",
+            },
+            {
+              id: "L3-3",
+              layer: 3,
+              severity: "warn",
+              category: "state_concurrency_or_math_bug",
+              file: "src/api/order.ts",
+              line: 44,
+              evidence: "Non-atomic balance read/write",
+              failureScenario: "Parallel orders overdraw settled_funds.",
+              minimalFix: "Wrap in DB transaction with row lock.",
+            },
+            {
+              id: "L3-4",
+              layer: 3,
+              severity: "warn",
+              category: "egregious_bloat",
+              file: "src/api/order.ts",
+              line: 55,
+              evidence: "Unused wrapper abstraction",
+              failureScenario: "Indirection without reuse.",
+              minimalFix: "Inline function.",
+            },
+          ],
+          comprehensionBrief: {
+            riskiestChanges: ["src/api/order.ts:12 — order dispatch without auth check"],
+            verifyQuestions: ["What stops an unauthenticated retry from opening double exposure?"],
+          },
+        } as never;
+      },
+    };
+
+    const noisyDiff = [
+      "diff --git a/src/api/order.ts b/src/api/order.ts",
+      "--- a/src/api/order.ts",
+      "+++ b/src/api/order.ts",
+      "@@ -10,1 +10,3 @@",
+      "+export function placeOrder() { try { go(); } catch {} }",
+    ].join("\n");
+
+    const clamped = await runSpecPrismGate({
+      gitDiff: noisyDiff,
+      invariants,
+      llm: mockLlm,
+    });
+    expect(layer3System).toContain(
+      buildCritiquePostureDirective({ mode: "adversarial" }).slice(0, 40)
+    );
+    expect(clamped.verdict).toBe("BLOCK");
+    expect(clamped.totalFindingsBeforeClamp).toBeGreaterThan(3);
+    expect(clamped.findings).toHaveLength(3);
+    expect(clamped.findings[0]?.severity).toBe("block");
+    expect(clamped.comprehensionBrief.riskiestChanges.length).toBeGreaterThan(0);
+    expect(clamped.comprehensionBrief.verifyQuestions.length).toBeGreaterThan(0);
+    expect(formatGateReportMarkdown(clamped)).toContain("SpecPrism Gate: BLOCK");
+  });
+});

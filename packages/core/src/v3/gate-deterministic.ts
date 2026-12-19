@@ -1,0 +1,435 @@
+import { z } from "zod";
+import {
+  type InvariantRule,
+  type InvariantsFile,
+  matchGlobPath,
+  matchInvariantsForFiles,
+} from "./invariants-schema.js";
+
+export const GateFindingCategorySchema = z.enum([
+  "invariant_violation",
+  "missing_negative_test",
+  "assertion_weakened",
+  "fake_test_slop",
+  "target_module_mocked",
+  "swallowed_error",
+  "sensitive_or_secret_leak",
+  "mutant_survived",
+  "security_or_auth_hole",
+  "state_concurrency_or_math_bug",
+  "egregious_bloat",
+]);
+export type GateFindingCategory = z.infer<typeof GateFindingCategorySchema>;
+
+export const GateFindingSchema = z.object({
+  id: z.string().min(1),
+  layer: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  severity: z.enum(["block", "warn"]),
+  category: GateFindingCategorySchema,
+  file: z.string().min(1),
+  line: z.number().int().positive().optional(),
+  invariantId: z.string().optional(),
+  evidence: z.string().min(1),
+  failureScenario: z.string().min(1),
+  minimalFix: z.string().min(1),
+});
+export type GateFinding = z.infer<typeof GateFindingSchema>;
+
+export interface DiffAddedLine {
+  lineNumber: number;
+  text: string;
+}
+
+export interface ParsedDiffFileWithLines {
+  filePath: string;
+  isNew: boolean;
+  isDeleted: boolean;
+  addedLines: DiffAddedLine[];
+  removedLines: string[];
+}
+
+export interface DeterministicGateInput {
+  gitDiff: string;
+  invariants?: InvariantsFile;
+}
+
+export interface DeterministicGateResult {
+  parsedFiles: ParsedDiffFileWithLines[];
+  matchedInvariants: InvariantRule[];
+  findings: GateFinding[];
+}
+
+const SENSITIVE_FILE_RX =
+  /(?:^|\/)\.env(?:\.[A-Za-z0-9_-]+)?$|^\.github\/workflows\/.+\.ya?ml$|(?:^|\/)id_rsa$/i;
+const HARDCODED_SECRET_RX =
+  /\b(?:sk_(?:live|test)_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{24,}|AKIA[0-9A-Z]{16})\b/;
+
+const CONCRETE_ASSERTION_RX =
+  /\b(?:expect\s*\(|assert\.(?:equal|strictEqual|deepEqual|deepStrictEqual|throws|rejects|ok|match)\s*\(|toThrow|toBe\s*\(|toEqual\s*\(|toStrictEqual\s*\()/;
+const NEGATIVE_TEST_TOKEN_RX =
+  /\b(?:400|401|403|404|409|422|429|500|toThrow|toThrowError|rejects|error|invalid|denied|unauthorized|forbidden|fail|failed|false|null|NaN)\b/i;
+
+const FAKE_TEST_SLOP_PATTERNS: Array<{ rx: RegExp; label: string }> = [
+  { rx: /\b(?:it|test|describe)\.(?:skip|todo)\s*\(/, label: "Skipped or TODO test added" },
+  { rx: /\bexpect\s*\(\s*true\s*\)\s*\.\s*toBe\s*\(\s*true\s*\)/, label: "Tautological expect(true).toBe(true)" },
+  { rx: /\bexpect\s*\(\s*1\s*\)\s*\.\s*toBe\s*\(\s*1\s*\)/, label: "Tautological expect(1).toBe(1)" },
+  {
+    rx: /\b(?:it|test)\s*\(\s*['"`][^'"`]+['"`]\s*,\s*(?:async\s*)?\(\s*\)\s*=>\s*\{\s*\}\s*\)/,
+    label: "Empty test body added",
+  },
+];
+
+const SWALLOWED_ERROR_RX =
+  /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:return\s+(?:true|200|null|undefined)\s*;?\s*)?\}/;
+const MOCK_CALL_RX = /\b(?:vi|jest)\.mock\s*\(\s*['"`]([^'"`]+)['"`]/;
+
+function normalizePath(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^[ab]\//, "")
+    .replace(/^\.\//, "");
+}
+
+export function isTestFilePathV3(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  return (
+    /\.(test|spec)\.[cm]?[jt]sx?$/.test(lower) ||
+    lower.includes("/__tests__/") ||
+    lower.startsWith("tests/") ||
+    lower.startsWith("test/") ||
+    lower.endsWith("_test.py") ||
+    lower.endsWith("_test.go") ||
+    lower.endsWith("_test.rs")
+  );
+}
+
+function isCodeFilePath(filePath: string): boolean {
+  return /\.(?:[cm]?[jt]sx?|py|go|rs|java|rb)$/i.test(filePath);
+}
+
+function isCommentLine(line: string): boolean {
+  const trimmed = line.trim();
+  return (
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("*") ||
+    trimmed.startsWith("/*") ||
+    trimmed.startsWith("#")
+  );
+}
+
+function stripQuotedStringLiterals(line: string): string {
+  return line
+    .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    .replace(/'(?:\\.|[^'\\])*'/g, "''")
+    .replace(/`(?:\\.|[^`\\])*`/g, "``");
+}
+
+function fileBasenameNoExt(filePath: string): string {
+  const base = normalizePath(filePath).split("/").pop() ?? "";
+  return base.replace(/\.(?:[cm]?[jt]sx?|py|go|rs|java|rb)$/i, "");
+}
+
+export function parseUnifiedDiffWithLineNumbers(gitDiff: string): ParsedDiffFileWithLines[] {
+  const lines = (gitDiff ?? "").split(/\r?\n/);
+  const files: ParsedDiffFileWithLines[] = [];
+  let current: ParsedDiffFileWithLines | null = null;
+  let nextNewLine = 1;
+
+  for (const line of lines) {
+    const gitHeader = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    if (gitHeader) {
+      if (current && current.filePath) files.push(current);
+      current = {
+        filePath: normalizePath(gitHeader[2]!),
+        isNew: false,
+        isDeleted: false,
+        addedLines: [],
+        removedLines: [],
+      };
+      nextNewLine = 1;
+      continue;
+    }
+
+    if (line.startsWith("new file mode ")) {
+      if (current) current.isNew = true;
+      continue;
+    }
+    if (line.startsWith("deleted file mode ")) {
+      if (current) current.isDeleted = true;
+      continue;
+    }
+
+    if (line.startsWith("--- ")) {
+      const src = line.slice(4).trim();
+      if (src === "/dev/null" && current) {
+        current.isNew = true;
+      } else if (!current && src !== "/dev/null") {
+        current = {
+          filePath: normalizePath(src),
+          isNew: false,
+          isDeleted: false,
+          addedLines: [],
+          removedLines: [],
+        };
+      }
+      continue;
+    }
+
+    if (line.startsWith("+++ ")) {
+      const dst = line.slice(4).trim();
+      if (dst === "/dev/null") {
+        if (current) current.isDeleted = true;
+      } else {
+        const normalized = normalizePath(dst);
+        if (!current) {
+          current = {
+            filePath: normalized,
+            isNew: false,
+            isDeleted: false,
+            addedLines: [],
+            removedLines: [],
+          };
+        } else {
+          current.filePath = normalized;
+        }
+      }
+      continue;
+    }
+
+    const hunkHeader = /^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/.exec(line);
+    if (hunkHeader) {
+      nextNewLine = Number.parseInt(hunkHeader[1]!, 10);
+      continue;
+    }
+
+    if (!current) continue;
+
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      current.addedLines.push({ lineNumber: nextNewLine, text: line.slice(1) });
+      nextNewLine += 1;
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      current.removedLines.push(line.slice(1));
+    } else if (line.startsWith(" ")) {
+      nextNewLine += 1;
+    }
+  }
+
+  if (current && current.filePath) {
+    files.push(current);
+  }
+  return files;
+}
+
+export function runDeterministicGate(input: DeterministicGateInput): DeterministicGateResult {
+  const parsedFiles = parseUnifiedDiffWithLineNumbers(input.gitDiff);
+  const touchedPaths = parsedFiles.map((f) => f.filePath);
+  const matchedInvariants = input.invariants
+    ? matchInvariantsForFiles(input.invariants, touchedPaths)
+    : [];
+  const findings: GateFinding[] = [];
+  let seq = 1;
+  const nextId = () => `L1-${seq++}`;
+
+  const modifiedProdBasenames = new Map<string, string>();
+  for (const file of parsedFiles) {
+    if (!file.isDeleted && isCodeFilePath(file.filePath) && !isTestFilePathV3(file.filePath)) {
+      const stem = fileBasenameNoExt(file.filePath).toLowerCase();
+      if (stem && stem !== "index") {
+        modifiedProdBasenames.set(stem, file.filePath);
+      }
+    }
+  }
+
+  const allAddedTestText = parsedFiles
+    .filter((f) => isTestFilePathV3(f.filePath))
+    .flatMap((f) => f.addedLines.map((l) => l.text))
+    .join("\n");
+
+  for (const file of parsedFiles) {
+    const isTest = isTestFilePathV3(file.filePath);
+    const isCode = isCodeFilePath(file.filePath);
+
+    // 1. Sensitive files & hardcoded secrets
+    if (SENSITIVE_FILE_RX.test(file.filePath)) {
+      findings.push({
+        id: nextId(),
+        layer: 1,
+        severity: "block",
+        category: "sensitive_or_secret_leak",
+        file: file.filePath,
+        evidence: `Modified sensitive file path: ${file.filePath}`,
+        failureScenario: "Unreviewed secret/CI workflow edits can leak credentials or bypass checks.",
+        minimalFix: "Revert sensitive file edits or move changes to an explicitly approved workflow PR.",
+      });
+    }
+
+    for (const added of file.addedLines) {
+      if (HARDCODED_SECRET_RX.test(added.text)) {
+        findings.push({
+          id: nextId(),
+          layer: 1,
+          severity: "block",
+          category: "sensitive_or_secret_leak",
+          file: file.filePath,
+          line: added.lineNumber,
+          evidence: `Hardcoded credential pattern detected at line ${added.lineNumber}.`,
+          failureScenario: "Committed API keys/tokens expose production accounts and billing.",
+          minimalFix: "Remove the secret literal, rotate the key, and read from environment variables.",
+        });
+      }
+    }
+
+    // 2. Invariant forbid_patterns on non-comment added lines
+    if (input.invariants) {
+      const fileRules = matchedInvariants.filter((rule) =>
+        rule.paths.some((glob) => matchGlobPath(file.filePath, glob))
+      );
+      for (const rule of fileRules) {
+        for (const pattern of rule.forbid_patterns ?? []) {
+          const rx = new RegExp(pattern);
+          for (const added of file.addedLines) {
+            if (isCommentLine(added.text)) continue;
+            if (rx.test(added.text)) {
+              findings.push({
+                id: nextId(),
+                layer: 1,
+                severity: rule.severity,
+                category: "invariant_violation",
+                file: file.filePath,
+                line: added.lineNumber,
+                invariantId: rule.id,
+                evidence: `[${rule.id}] ${added.text.trim().slice(0, 140)}`,
+                failureScenario: rule.rationale ?? rule.rule,
+                minimalFix: rule.rule,
+              });
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Production swallowed errors
+    if (isCode && !isTest) {
+      for (const added of file.addedLines) {
+        if (isCommentLine(added.text)) continue;
+        if (SWALLOWED_ERROR_RX.test(added.text)) {
+          findings.push({
+            id: nextId(),
+            layer: 1,
+            severity: "block",
+            category: "swallowed_error",
+            file: file.filePath,
+            line: added.lineNumber,
+            evidence: added.text.trim().slice(0, 140),
+            failureScenario: "Empty or fake-success catch blocks hide real failures and corrupt state.",
+            minimalFix: "Log/surface the error explicitly, rethrow, or return a typed error result.",
+          });
+        }
+      }
+    }
+
+    // 4. Test integrity forensics (weakened assertions, fake slop, mocked target modules)
+    if (isTest) {
+      const removedAssertions = file.removedLines.filter(
+        (l) => !isCommentLine(l) && CONCRETE_ASSERTION_RX.test(l)
+      );
+      const addedConcreteAssertions = file.addedLines.filter((l) => {
+        if (isCommentLine(l.text)) return false;
+        const codeOnly = stripQuotedStringLiterals(l.text);
+        if (!CONCRETE_ASSERTION_RX.test(codeOnly)) return false;
+        // Tautological/slop assertions must never offset deleted real assertions
+        return !FAKE_TEST_SLOP_PATTERNS.some((slop) => slop.rx.test(codeOnly));
+      });
+      if (removedAssertions.length > 0 && addedConcreteAssertions.length < removedAssertions.length) {
+        findings.push({
+          id: nextId(),
+          layer: 1,
+          severity: "block",
+          category: "assertion_weakened",
+          file: file.filePath,
+          evidence: `Removed ${removedAssertions.length} assertion(s) while adding ${addedConcreteAssertions.length}: ${removedAssertions[0]!.trim().slice(0, 120)}`,
+          failureScenario: "Weakening or deleting existing assertions hides regressions behind green CI.",
+          minimalFix: "Restore the removed assertion or replace it with an equally strict check.",
+        });
+      }
+
+      for (const added of file.addedLines) {
+        if (isCommentLine(added.text)) continue;
+        // Strip quoted RHS strings so fixture text containing "expect(true).toBe(true)" doesn't false-positive
+        const codeOnly = stripQuotedStringLiterals(added.text);
+        for (const slop of FAKE_TEST_SLOP_PATTERNS) {
+          if (slop.rx.test(codeOnly)) {
+            findings.push({
+              id: nextId(),
+              layer: 1,
+              severity: "block",
+              category: "fake_test_slop",
+              file: file.filePath,
+              line: added.lineNumber,
+              evidence: `${slop.label}: ${added.text.trim().slice(0, 120)}`,
+              failureScenario: "Skipped or tautological tests report green without proving real behavior.",
+              minimalFix: "Replace with a real assertion verifying expected output and failure mode.",
+            });
+            break;
+          }
+        }
+
+        const mockMatch = MOCK_CALL_RX.exec(added.text);
+        if (mockMatch) {
+          const mockTarget = mockMatch[1]!;
+          const mockStem = (mockTarget.split("/").pop() ?? "")
+            .replace(/\.(?:[cm]?[jt]sx?|py|go|rs)$/i, "")
+            .toLowerCase();
+          const matchedProdFile = modifiedProdBasenames.get(mockStem);
+          if (matchedProdFile) {
+            findings.push({
+              id: nextId(),
+              layer: 1,
+              severity: "block",
+              category: "target_module_mocked",
+              file: file.filePath,
+              line: added.lineNumber,
+              evidence: `Mocks '${mockTarget}' while '${matchedProdFile}' is modified in the same diff.`,
+              failureScenario: "Mocking the module under test verifies the mock stub instead of the changed code.",
+              minimalFix: `Import and execute '${matchedProdFile}' directly; mock only external network/IO boundaries.`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 5. require_negative_test check across matched invariants on changed prod files
+  const hasNegativeTestAdded = NEGATIVE_TEST_TOKEN_RX.test(allAddedTestText);
+  for (const rule of matchedInvariants) {
+    if (!rule.require_negative_test) continue;
+    const touchedProd = parsedFiles.find(
+      (f) =>
+        !f.isDeleted &&
+        !isTestFilePathV3(f.filePath) &&
+        isCodeFilePath(f.filePath) &&
+        rule.paths.some((glob) => matchGlobPath(f.filePath, glob))
+    );
+    if (touchedProd && !hasNegativeTestAdded) {
+      findings.push({
+        id: nextId(),
+        layer: 1,
+        severity: rule.severity,
+        category: "missing_negative_test",
+        file: touchedProd.filePath,
+        invariantId: rule.id,
+        evidence: `[${rule.id}] Guarded file '${touchedProd.filePath}' changed with no negative/failure test added.`,
+        failureScenario: "Happy-path-only changes silently miss rejection, timeout, or boundary edge cases.",
+        minimalFix: "Add at least one test asserting error/rejection/boundary handling for this change.",
+      });
+    }
+  }
+
+  return {
+    parsedFiles,
+    matchedInvariants,
+    findings,
+  };
+}
